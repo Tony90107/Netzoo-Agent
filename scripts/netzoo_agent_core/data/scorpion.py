@@ -154,6 +154,36 @@ def inspect_scorpion_inputs_impl(
     return "\n".join(lines), not errors
 
 
+def cell_metadata_for(cell_expression_file: str, group_by: list[str]) -> Path | None:
+    """The one table beside the cell matrix that labels its cells and holds every group_by column (2026-11-28).
+
+    Found by content, whatever it is called: its cell ID column must name at least half of the matrix's cells. Live
+    2026-11-29: "one SCORPION network per sample" read group_by=sample, but cell_metadata.tsv in the same folder was
+    never looked for (only required inputs were), and the plan stopped at "group_by needs a cell_metadata_file"."""
+    matrix_path = _resolve_user_path(cell_expression_file)
+    folder = matrix_path.parent
+    if not group_by or not folder.is_dir():
+        return None
+    matrix = scan_cell_matrix(matrix_path)
+    if matrix.errors or not matrix.cells:
+        return None
+    cells = set(matrix.cells)
+    found = []
+    for path in sorted(folder.iterdir()):
+        if (path == matrix_path or not path.is_file()
+                or path.suffix.casefold() not in (".tsv", ".csv", ".txt", ".tab")):
+            continue
+        try:
+            metadata, id_column, errors = read_cell_metadata(path)
+        except Exception:  # noqa: BLE001 - not a metadata table
+            continue
+        if errors or metadata is None or not all(name in metadata.columns for name in group_by):
+            continue
+        if metadata[id_column].isin(cells).sum() >= 0.5 * len(cells):
+            found.append(path)
+    return found[0] if len(found) == 1 else None
+
+
 def validate_scorpion_output(output_dir: str) -> tuple[bool, list[str], list[str], dict[str, Any]]:
     """The SCORPION artifacts exist and have the declared orientation."""
     root = _resolve_user_path(output_dir)

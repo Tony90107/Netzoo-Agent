@@ -152,25 +152,6 @@ def test_the_sheet_credits_single_cells_only_to_scorpion():
     assert takes_unit(known["porcupine.heterogeneous_pathways"], "single_cells")  # it reads SCORPION's networks
 
 
-def test_a_network_for_each_cell_is_declined_not_given_to_scorpion():
-    from netzoo_agent_core.contracts.menu_reading import MenuReading, Said, Wanted
-    from netzoo_agent_core.interpretation.menu_decision import decide_menu
-
-    def said(value, quote=""):
-        return Said(status="stated", value=value, basis="explicit", quotes=[quote or value])
-    reading = MenuReading(wanted=[Wanted(quote="a TF-gene network for each of our 3,000 single cells",
-                                         artifact=said("regulatory_network"), granularity=said("per_sample"),
-                                         regulators=said("tf"))],
-                          conditions={"data_unit": said("single_cells", "single cells")},
-                          data=["expression", "motif_prior", "ppi"])
-    assert decide_menu(reading, "We want a TF-gene network for each of our 3,000 single cells.").kind == "DECLINE"
-    per_donor = reading.model_copy(update={"wanted": [Wanted(quote="one TF-gene network per donor",
-                                                             artifact=said("regulatory_network"),
-                                                             granularity=said("per_group"), regulators=said("tf"))]})
-    decision = decide_menu(per_donor, "From our single-cell data, one TF-gene network per donor.")
-    assert decision.kind != "DECLINE" and "SCORPION" in decision.workflows
-
-
 @pytest.mark.parametrize("task,per_cell", [
     ("a TF-gene network for each of our 3,000 single cells", True),
     ("one network per cell", True),

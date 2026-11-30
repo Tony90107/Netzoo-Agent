@@ -17,8 +17,11 @@ from ..contracts.task_state import MAX_ROUNDS, PendingQuestion, TaskFact, TaskSt
 from ..interpretation.task_answers import EXHAUSTED_NOTE
 from ..interpretation.task_answers import fold as _fold
 
-__all__ = ["after_turn", "bind_answers", "opened_goal", "question_id", "reply_answers", "unanswered_reply",
-           "unanswered_round"]
+__all__ = ["REPLY_UNREAD", "after_turn", "bind_answers", "opened_goal", "question_id", "read_failed", "reply_answers",
+           "unanswered_reply", "unanswered_round"]
+
+REPLY_UNREAD = ("The model call that reads your reply failed (a provider error), so your reply was not read. Nothing was "
+                "chosen or run, and it does not count as an answer. Please send it again.")
 
 _PREVIOUS = "Previous NetZoo goal: "
 _FOLLOW_UP = "\nUser follow-up:"
@@ -228,11 +231,25 @@ def unanswered_reply(task: TaskState) -> tuple[TaskState, str]:
         "revision": task.revision + 1, "turns": task.turns + 1}), "\n".join([head, *lines])
 
 
-def unanswered_round(state, recorder) -> str | None:
+def read_failed(reply_result) -> bool:
+    """Whether the reply resolver's own model call failed (an exception: a cut-off reasoning answer, a 429, a timeout)."""
+    calls = getattr(getattr(reply_result, "usage", None), "calls", None) or []
+    return bool(calls) and calls[-1].role == "follow_up" and calls[-1].status == "failed"
+
+
+def unanswered_round(state, recorder, reply_result=None) -> str | None:
     """A reply the resolver found too vague that answers none of the open task's questions, counted as a round in
     code: no graph turn and no model call. The task is saved, so a resumed session keeps the round. None when no task
-    waits on the user (the generic prompt for a more concrete reply stands)."""
+    waits on the user (the generic prompt for a more concrete reply stands).
+
+    A reply the resolver's model call failed to read is not the user's vague reply: it is said so, and no round is
+    counted (2026-11-27 e55047e7: two failed reads counted as rounds, then "I have asked twice" after one question)."""
+    from ..presentation import _ui_text
+
     task = state.task_state
+    if read_failed(reply_result):
+        recorder.append(state.run_id, "task.reply_unread", "cli", {"task_id": task.task_id if task else None})
+        return _ui_text(REPLY_UNREAD)
     if task is None or not task.waiting():
         return None
     from ..presentation import _ui_text_quoting

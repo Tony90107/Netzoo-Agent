@@ -178,3 +178,29 @@ def test_answers_are_named_by_label_or_the_questions_own_words_never_internal_va
                             question="Which of these is right: 200 or 2,000?", options={"200": ["LIONESS-DRAGON"], "2000": []})
     assert "Answer with one of" not in unanswered_reply(_task(network, rounds=1))[1]
     assert unanswered_reply(_task(panel, rounds=1))[1].endswith("  Answer with one of: 200, 2000.")
+
+
+def test_a_reply_the_resolver_failed_to_read_is_said_so_and_counts_no_round():
+    """2026-11-27 e55047e7: particle-1's reasoning cut off the 256-token reply read three times; two failed reads were
+    counted as the user's vague replies, so one question later the agent said "I have asked twice already"."""
+    from types import SimpleNamespace
+
+    from netzoo_agent_core.engine.task_updates import REPLY_UNREAD, unanswered_round
+    def result(status):  # the fields read_failed reads of trace_contracts.LLMCallUsage
+        return SimpleNamespace(usage=SimpleNamespace(calls=[SimpleNamespace(role="follow_up", status=status)]))
+
+    events = []
+    recorder = SimpleNamespace(append=lambda *args: events.append(args))
+    state = SimpleNamespace(task_state=_task(_origin(), rounds=1), run_id="r", session_id="s")
+    assert unanswered_round(state, recorder, result("failed")) == REPLY_UNREAD
+    assert state.task_state.rounds == 1 and events[0][1] == "task.reply_unread"
+    assert unanswered_round(SimpleNamespace(task_state=None, run_id="r"), recorder, result("failed")) == REPLY_UNREAD
+    assert unanswered_round(SimpleNamespace(task_state=None, run_id="r"), recorder, result("success")) is None
+
+
+def test_the_reply_read_has_room_for_a_reasoning_models_thinking():
+    from netzoo_agent_core.cli.reply_resolution import reply_max_tokens
+
+    assert reply_max_tokens("particle-ai/particle-1") == 2000  # a bare "yes" took 261 output tokens
+    assert reply_max_tokens("particle-ai/particle-1:free,openai/gpt-4o-mini") == 2000
+    assert reply_max_tokens("openai/gpt-4o-mini") == 256

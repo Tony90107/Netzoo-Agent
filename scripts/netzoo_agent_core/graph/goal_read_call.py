@@ -6,6 +6,8 @@ budget or a failed call leaves the check as it was: the turn stays the DECLINE i
 
 from __future__ import annotations
 
+from .strict_fallback import structured
+
 import os
 import time
 
@@ -44,7 +46,7 @@ def invoke_goal_read(llm, task: str):
     messages, input_text = goal_read_input(task)
     raw = None
     try:
-        adapter = llm.with_structured_output(GoalRead, method="function_calling", include_raw=True, strict=True)
+        adapter = structured(llm, GoalRead)
         payload, raw = semantic_payload(adapter.invoke(messages))
         read = GoalRead.model_validate(payload.model_dump() if hasattr(payload, "model_dump") else payload)
         return read, raw, input_text, read.model_dump_json(), None

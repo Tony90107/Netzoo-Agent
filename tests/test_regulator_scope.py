@@ -52,8 +52,10 @@ def _replay(task: str, decision: TaskDecision):
     return str(out["messages"][-1].content), build_reply_card(result, build_next_turn_prompt(result), POLICY, task=task)
 
 
-def test_off_unless_the_flag_is_on(monkeypatch):
+def test_on_by_default_off_when_set(monkeypatch):
     monkeypatch.delenv("NETZOO_REGULATOR_SCOPE", raising=False)
+    assert enabled()  # on by default, as the app ships (switches, 2026-11-30)
+    monkeypatch.setenv("NETZOO_REGULATOR_SCOPE", "off")
     assert not enabled()
     monkeypatch.setenv("NETZOO_REGULATOR_SCOPE", "on")
     assert enabled()
@@ -105,7 +107,7 @@ def test_left_alone(why, decision, task):
 
 def test_applied_records_only_when_it_drops(monkeypatch):
     seen = []
-    monkeypatch.delenv("NETZOO_REGULATOR_SCOPE", raising=False)
+    monkeypatch.setenv("NETZOO_REGULATOR_SCOPE", "off")
     stored = _decision()
     assert applied(stored, TASK, seen.append) is stored and seen == []
     monkeypatch.setenv("NETZOO_REGULATOR_SCOPE", "on")

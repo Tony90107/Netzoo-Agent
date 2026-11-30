@@ -10,7 +10,6 @@ Off by default: NETZOO_ANSWER_BUTTONS=on.
 """
 from __future__ import annotations
 
-import os
 import re
 from functools import lru_cache
 
@@ -21,7 +20,9 @@ NUMBER = re.compile(r"\d[\d,]*(\.\d+)?")
 
 
 def buttons_mode() -> str:
-    return "on" if os.environ.get("NETZOO_ANSWER_BUTTONS", "off").strip().lower() == "on" else "off"
+    from ..switches import value
+
+    return value("NETZOO_ANSWER_BUTTONS")
 
 
 @lru_cache(maxsize=64)

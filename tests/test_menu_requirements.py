@@ -14,10 +14,8 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 from netzoo_agent_core.contracts.menu_reading import (  # noqa: E402
     MenuReading, Requirement, Said, SettingAsked, Wanted,
 )
-from netzoo_agent_core.graph.menu_reading_call import read_requirements  # noqa: E402
-from netzoo_agent_core.interpretation.menu_decision import decide_menu  # noqa: E402
 from netzoo_agent_core.interpretation.menu_requirements import (  # noqa: E402
-    MAX_PAIRS, apply_verdicts, requirement_model, requirement_pairs, requirement_text, workflow_contract,
+    MAX_PAIRS, requirement_model, requirement_pairs, requirement_text, workflow_contract,
 )
 
 OTTER_CLAUSE = "Non-convex objective; netZooPy takes fixed gradient steps."
@@ -62,46 +60,3 @@ def test_requirement_schema_is_strict():
     assert pair["required"] == ["clause", "verdict"] and pair["additionalProperties"] is False
 
 
-def test_a_verdict_stands_only_on_a_clause_of_that_workflows_contract():
-    reading = bonobo_reading()
-    pairs = requirement_pairs(reading, ["BONOBO", "LIONESS-COEXPRESSION"])
-    bonobo_clause = next(line for line in workflow_contract("BONOBO").splitlines() if "p-value" in line)[2:60]
-    merged, report = apply_verdicts(reading, pairs, {
-        "p1": {"clause": bonobo_clause, "verdict": "met"},
-        "p2": {"clause": "every edge gets a p-value", "verdict": "met"}})  # not LIONESS-COEXPRESSION's words
-    assert merged.wanted[0].requirements[0].verdicts == {"BONOBO": "met", "LIONESS-COEXPRESSION": "not_addressed"}
-    assert any("p2" in line for line in report.dropped)
-    assert reading.wanted[0].requirements[0].verdicts == {}  # the first reading is left as it was
-    decision = decide_menu(merged, BONOBO_TASK)
-    # slim reading 4.3: LIONESS-COEXPRESSION's contract does not address it -> asked once whether it is a must
-    assert decision.kind == "ASK" and "requirement:0" in [q.dimension for q in decision.questions]
-    assert decision.options[0].workflow == "BONOBO"  # meets it: ranked first on the card
-
-
-def test_a_contradicted_requirement_rules_its_workflow_out():
-    task = "Build an OTTER TF-gene network that is a convex, globally optimal solution."
-    reading = MenuReading(wanted=[Wanted(quote="an OTTER TF-gene network", artifact=said(
-        "regulatory_network", "TF-gene network"), requirements=[Requirement(quote="a convex, globally optimal solution")])],
-        data=["expression", "motif_prior", "ppi"])
-    pairs = requirement_pairs(reading, ["OTTER"])
-    merged, _ = apply_verdicts(reading, pairs, {"p1": {"clause": OTTER_CLAUSE, "verdict": "contradicted"}})
-    decision = decide_menu(merged, task)
-    assert decision.kind == "DECLINE" and any("convex" in r for d in decision.declined for r in d.reasons)
-    unproven, _ = apply_verdicts(reading, pairs, {"p1": {"clause": "", "verdict": "contradicted"}})
-    assert decide_menu(unproven, task).kind == "ASK"  # not addressed: asked whether it is a must
-
-
-def test_no_call_without_requirements_and_a_failed_call_keeps_the_reading():
-    class Never:
-        def with_structured_output(self, *args, **kwargs):
-            raise AssertionError("no call")
-
-    plain = MenuReading(wanted=[Wanted(quote="a network")])
-    assert read_requirements("a network", plain, Never()) == (None, [])
-
-    class Broken:
-        def with_structured_output(self, *args, **kwargs):
-            raise RuntimeError("provider down")
-
-    read, pairs = read_requirements(BONOBO_TASK, bonobo_reading(), Broken())
-    assert len(pairs) == 2 and read.reading == bonobo_reading() and "provider down" in read.error

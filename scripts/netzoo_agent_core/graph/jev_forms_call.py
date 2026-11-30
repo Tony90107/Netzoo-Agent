@@ -30,8 +30,9 @@ _READS: dict[str, list[dict]] = {}
 
 
 def forms_mode() -> str:
-    mode = os.environ.get("NETZOO_JEV_FORMS", "off").strip().lower()
-    return mode if mode in ("shadow", "on") else "off"
+    from ..switches import value
+
+    return value("NETZOO_JEV_FORMS")
 
 
 def _cache_path() -> Path | None:

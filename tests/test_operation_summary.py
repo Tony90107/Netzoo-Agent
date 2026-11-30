@@ -128,10 +128,12 @@ def test_a_confirmed_choice_is_described_with_the_original_request():
     messages = [
         HumanMessage(content="Previous NetZoo goal: Run PANDA on the toy data\nUser follow-up: Yes."),
         AIMessage(content="Are these the files you want to use?"),
-        HumanMessage(content="DATA_CONFIRMATION_APPROVED. PREVIOUS_ACTION=run_panda. Continue the previous PANDA task; "
-                             "CONFIRMED_INPUT_expression_file=data/toy/expr.tsv;"),
+        # Repair phase 3: the confirmation's turn says what the user said; the answer itself is data.
+        HumanMessage(content="Previous NetZoo goal: Run PANDA on the toy data\nUser follow-up: Yes.\nUser follow-up: y"),
     ]
-    summary = build_operation_summary(_state(messages=messages))
+    confirmation = {"approved": True, "inputs": {"expression_file": "data/toy/expr.tsv"}, "selected": [],
+                    "defaulted": []}
+    summary = build_operation_summary(_state(messages=messages, input_confirmation=confirmation))
     assert summary["request"] == "Run PANDA on the toy data"
     assert summary["follow_up"] == "You confirmed the input files the agent found."
     assert summary["narrative"][0] == "You asked: “Run PANDA on the toy data” You confirmed the input files the agent found."

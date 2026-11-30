@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 from typing_extensions import NotRequired, TypedDict
@@ -34,6 +34,7 @@ class AgentState(TypedDict):
     capability_match: NotRequired[dict]
     workflow_continuation: NotRequired[dict | None]
     method_comparison: NotRequired[dict | None]
+    input_confirmation: NotRequired[dict | None]  # repair phase 3: contracts.InputConfirmation
     # Plan item 2: what this turn's request states and forbids, read once from
     # the full message; planning and plan evaluation read it too.
     request_requirements: NotRequired[dict]
@@ -90,6 +91,9 @@ class NextTurnPrompt(BaseModel):
     alternative_granularity: Granularity | None = None
     held_run: bool = False
     """M2: the last turn held a run the user asked for; a reply that changes it is that run, checked again."""
+    carried_parameters: dict[str, Any] = Field(default_factory=dict, max_length=40)
+    """The rest of the request's chain for `continuation_action` (its then_action, later_actions, chain_settings) and
+    the settings the request gave it (2026-11-28); applied with carried_inputs when the continuation is accepted."""
     carried_inputs: dict[str, str] = Field(default_factory=dict, max_length=4)
     """Input files an earlier step of the same request produced for `continuation_action` (the normalized matrix of
     "normalize, then run PANDA"); they replace that role's value when the continuation is accepted."""

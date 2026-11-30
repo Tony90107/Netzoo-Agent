@@ -86,8 +86,9 @@ def test_a_preparation_step_carries_the_next_analysis_and_later_steps_are_said()
                     form(steps=["NORMALIZE-EXPRESSION", "LIONESS-PANDA", "PORCUPINE"]))
     decision = TaskDecision.model_validate(result["decision"])
     assert decision.action == "normalize_expression" and decision.then_action == "run_lioness_panda"
-    assert "This plan runs NORMALIZE-EXPRESSION only. PORCUPINE comes next: ask for it once NORMALIZE-EXPRESSION has " \
-        "finished." in decision.core.evidence["lean"]["notes"]
+    # 2026-11-28: the step after LIONESS-PANDA is carried and offered in turn, no longer left for the user to ask.
+    assert decision.later_actions == ["run_porcupine"]
+    assert not any("PORCUPINE comes next" in note for note in decision.core.evidence["lean"]["notes"])
 
 
 def test_stated_settings_are_applied_or_said_not_applied():
@@ -102,8 +103,9 @@ def test_stated_settings_are_applied_or_said_not_applied():
     assert decision.n_permutations is None
     notes = decision.core.evidence["lean"]["notes"]
     assert any("assoc_method = spearman (from your request)" in note for note in notes)
-    assert 'Not applied now: "500 permutations" (read as a PORCUPINE setting; PORCUPINE is not part of this run).' \
-        in notes
+    # 2026-11-28: PORCUPINE is the request's next step, so its setting is kept for it.
+    assert decision.then_action == "run_porcupine" and decision.chain_settings == {"PORCUPINE.n_permutations": "500"}
+    assert "PORCUPINE (a later step) will use n_permutations = 500 (from your request)." in notes
 
     task = "Build SPONGE priors for the TFs FOXA1 and GATA3 on hg38; the node has internet access."
     result, _ = run(task, form(steps=["SPONGE"], settings=[
@@ -180,6 +182,8 @@ def test_a_failed_call_leaves_the_turn_to_the_old_path():
 
 def test_the_flag_and_the_old_path_inputs(monkeypatch):
     monkeypatch.delenv(LEAN_FLAG, raising=False)
+    assert lean_applies({}, "Run PANDA.")  # on by default, as the app ships (switches, 2026-11-30)
+    monkeypatch.setenv(LEAN_FLAG, "off")
     assert not lean_applies({}, "Run PANDA.")
     monkeypatch.setenv(LEAN_FLAG, "on")
     assert lean_applies({}, "Run PANDA.")
@@ -265,20 +269,19 @@ def test_r6_refusal_names_the_users_words_and_no_reason():
     assert "PORCUPINE tests the groups" not in text
 
 
-def test_r7_refusal_gives_codes_reason(monkeypatch):
-    from netzoo_agent_core.interpretation.core_views import core_view
-
+def test_a_named_tmm_is_planned_with_tmm():
+    """2026-11-30 (user: all five usable): R7 no longer refuses TMM; the plan runs TMM."""
     task = "Normalize my raw counts from 30 adipose biopsies with TMM and write the matrix."
     result, _ = run(task, form(steps=["NORMALIZE-EXPRESSION"]))
     decision = TaskDecision.model_validate(result["decision"])
-    assert decision.core.kind == "DECLINE" and decision.core.evidence["lean"]["verified"]
-    shown = core_view(None, {"decision": result["decision"], "messages": [HumanMessage(content=task)]}, reply)
-    assert "SNAIL only" in shown["messages"][0].content
+    assert decision.core.kind == "DO" and decision.action == "normalize_expression"
+    assert decision.normalization_method == "tmm"
+    assert any(note.startswith("Normalization: TMM") for note in decision.core.evidence["lean"]["notes"])
 
 
 @pytest.mark.parametrize("task, steps, words", [
     ("We kept only the TPM matrix of 30 adipose biopsies; the read counts were not saved. Run SNAIL on these TPM "
-     "values and give me the normalized matrix.", ["NORMALIZE-EXPRESSION"], "SNAIL normalizes raw read counts only"),
+     "values and give me the normalized matrix.", ["NORMALIZE-EXPRESSION"], "take raw read counts only"),
     ("From one glioblastoma patient we have scRNA-seq of the tumour core and the margin. Build the networks and test "
      "which edges differ between core and margin.", ["SCORPION"], "at least two built networks on each side"),
     ("For 50 biopsies I computed sample-specific co-expression networks, stored as a gene1, gene2 table. I want "

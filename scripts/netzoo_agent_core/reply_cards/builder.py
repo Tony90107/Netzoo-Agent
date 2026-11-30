@@ -556,8 +556,11 @@ def _core_card(kind: str, decision: TaskDecision, policy, task: str) -> ReplyCar
         return ReplyCard(kind="unresolved", headline="I could not judge this request this turn, so nothing was selected.",
                          points=["Asking again re-runs the check; restating the result you want usually helps."])
     if kind == "lean_ask" and decision.core is not None:  # the lean decider's question (2026-11-20)
+        from .answer_buttons import folder_offer_choices  # R15c: a button for the one folder offered
+
         return ReplyCard(kind="clarification", headline="One question before anything runs.",
-                         points=[clip(fact.question, 300) for fact in decision.core.facts][:1])
+                         points=[clip(fact.question, 300) for fact in decision.core.facts][:1],
+                         choices=folder_offer_choices(decision.core))
     if kind == "ask_facts" and decision.core is not None:  # core decision phase 2
         asked = [fact.question for fact in decision.core.facts]
         from .answer_buttons import ask_choices  # answer-buttons: its one question's answers as buttons, when on
@@ -566,14 +569,13 @@ def _core_card(kind: str, decision: TaskDecision, policy, task: str) -> ReplyCar
                          points=[clip(question, 300) for question in asked][:6], choices=ask_choices(decision.core))
     if kind == "clarify_goal" and decision.clarification_question:  # core decision phase 1
         from ..interpretation.clarify_goal import named_comparison
-        from .answer_buttons import family_choices  # clarify-menu: every kind of result, as buttons, when on
 
         named = named_comparison(decision.core.clarify) if decision.core and decision.core.clarify else []
         return ReplyCard(kind="clarification",
                          headline=(f"How {' and '.join(named)} differ, and the question that picks one."
                                    if len(named) == 2 else
                                    "I need to know which result you want before choosing a workflow."),
-                         points=[clip(decision.clarification_question, 300)], choices=family_choices(decision.core))
+                         points=[clip(decision.clarification_question, 300)])
     if kind == "unresolved":
         return ReplyCard(
             kind="unresolved",

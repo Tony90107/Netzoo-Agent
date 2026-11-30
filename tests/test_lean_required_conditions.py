@@ -71,8 +71,10 @@ def test_jev_failure_and_other_kinds_leave_the_decision(monkeypatch):
     assert rc.check("x", {}, ask) == (ask, None)
 
 
-def test_flag_off_by_default(monkeypatch):
+def test_flag_on_by_default_off_when_set(monkeypatch):
     monkeypatch.delenv("NETZOO_LEAN_CONDITION_CHECK", raising=False)
+    assert rc.enabled()  # on by default, as the app ships (switches, 2026-11-30)
+    monkeypatch.setenv("NETZOO_LEAN_CONDITION_CHECK", "off")
     assert not rc.enabled()
     monkeypatch.setenv("NETZOO_LEAN_CONDITION_CHECK", "on")
     assert rc.enabled()

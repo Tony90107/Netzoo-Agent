@@ -955,6 +955,24 @@ def validate_response_model(model_name: str) -> str:
     return model_name
 
 
+REASONING_MODELS = ("particle-ai/particle-1",)
+"""Models that reason before answering; the reasoning counts against max_tokens (2026-11-23: particle-1 used 500-850
+output tokens for a ~200-token form, and an EXPLAIN answer hit a 1200 cap)."""
+
+
+def reasoning_model(model: str | None) -> bool:
+    """A free model or one of REASONING_MODELS (any name of a comma-separated fallback list)."""
+    names = [name.strip() for name in str(model or "").split(",") if name.strip()]
+    return any(name.endswith(":free") or name.split(":")[0] in REASONING_MODELS for name in names)
+
+
+def reading_cap(model: str | None, configured: int) -> int:
+    """At least 6000 output tokens for free and reasoning models, else as configured (a ceiling; only used tokens are
+    billed). 2026-11-27 (app, particle-1): the compose default NETZOO_ROUTER_MAX_TOKENS=1200 cut off the capability
+    check (~1.8k reasoning + ~3k reply) and a confirmed data turn read "The LLM router was unavailable"."""
+    return max(configured, 6000) if reasoning_model(model) else configured
+
+
 def build_llm(
     model_name: str,
     temperature: float,
@@ -976,7 +994,7 @@ def build_llm(
         temperature=temperature,
         api_key=llm_api_key(),
         base_url=llm_base_url(),
-        max_tokens=max_output_tokens,
+        max_tokens=reading_cap(model_name, max_output_tokens),
         timeout=timeout_seconds,
         max_retries=DEFAULT_LLM_MAX_RETRIES,
     )

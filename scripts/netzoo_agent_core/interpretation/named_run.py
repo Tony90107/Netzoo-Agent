@@ -10,7 +10,6 @@ The request sentence holding the row's words is the user's, not the reading's ch
 
 from __future__ import annotations
 
-import os
 
 from ..method_names import workflows_in
 from .request_spans import _span
@@ -21,7 +20,9 @@ __all__ = ["named_in_sentence"]
 
 def named_in_sentence(task: str, quotes: list[str]) -> set[str]:
     """The workflows named in a request sentence overlapping one of the quotes; empty when the flag is off."""
-    if os.environ.get("NETZOO_NAMED_RUN_SENTENCE", "off").strip().lower() != "on":
+    from ..switches import on
+
+    if not on("NETZOO_NAMED_RUN_SENTENCE"):
         return set()
     sentences = request_sentences(task)
     found = set()

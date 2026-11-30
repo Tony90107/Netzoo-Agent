@@ -149,6 +149,20 @@ def normalization_requested(task: str, interpretation: SemanticInterpretation | 
     return asked or commanded or bool(_COMMAND.search(task.strip()))
 
 
+def _not_a_matrix(chunk: str) -> bool:
+    """A folder, or a file whose name says it is a GMT, motif or PPI input, is never the matrix (2026-11-27: "yes, use
+    the files in data/porcupine-demo-ov" bound the folder itself as the expression file)."""
+    from .data.paths import _resolve_user_path
+
+    try:
+        if _resolve_user_path(chunk).is_dir():
+            return True
+    except (OSError, RuntimeError, ValueError):
+        pass
+    name = chunk.rsplit("/", 1)[-1].casefold()
+    return name.endswith(".gmt") or any(word in name for word in ("motif", "ppi", "pathway"))
+
+
 def _request_paths(task: str) -> dict[str, str]:
     """The request's own file roles: labelled groups and output, and the one remaining path as the matrix.
 
@@ -177,7 +191,8 @@ def _request_paths(task: str) -> dict[str, str]:
                   if (value := _task_path(task, field))}
         taken = {*paths.values(), *others}
         rest = [chunk.rstrip(_TRAILING) for chunk in _PATH_CHUNK.findall(task)]
-        rest = list(dict.fromkeys(chunk for chunk in rest if is_path_token(chunk) and chunk not in taken))
+        rest = list(dict.fromkeys(chunk for chunk in rest if is_path_token(chunk) and chunk not in taken
+                                  and not _not_a_matrix(chunk)))
         if len(rest) == 1:
             paths["expression_file"] = rest[0]
     return paths
@@ -244,6 +259,21 @@ def needs_normalization_reading(task: str, interpretation: SemanticInterpretatio
     return commanded or bool(_COMMAND.search(task.strip()))
 
 
+def _in_named_folder(task: str, paths: dict[str, str]) -> dict[str, str]:
+    """A bare input file name read in the one folder the request names, when the file is there (2026-11-29, live:
+    "counts ... are in data/porcupine-demo-ov (tcga_ov_40_raw_counts.tsv)" planned SNAIL on the bare name, which does
+    not exist, while the other workflows read it in the named folder)."""
+    from .interpretation.input_bindings import request_input_bindings
+    from .presentation import _display_path
+
+    folder = request_input_bindings(task).directory
+    if folder is None:
+        return paths
+    return {field: _display_path(folder / value)
+            if field != "output_file" and "/" not in value and (folder / value).is_file() else value
+            for field, value in paths.items()}
+
+
 def build_normalization_decision(
     task: str, method: str | None, choice: NormalizationChoice,
 ) -> TaskDecision:
@@ -253,7 +283,7 @@ def build_normalization_decision(
     if method == "snail" and not re.search(r"(?<![A-Za-z0-9])(?:py)?snail(?![A-Za-z0-9])", task, re.I) and _METHODS["snail"].search(task):
         label += SMOOTH_QUANTILE_NOTE
     return TaskDecision(
-        **_request_paths(task),
+        **_in_named_folder(task, _request_paths(task)),
         action="normalize_expression", in_scope=True, should_execute=True,
         intent_type="prepare_input", confidence=1.0,
         reason=f"Normalize the expression matrix with {label}.",
@@ -347,19 +377,66 @@ def normalize_first_request(plan) -> str | None:
     """
     signal = getattr(plan, "raw_counts", None)
     action = (plan.decision or {}).get("action")
-    if signal is None or action not in CHAINABLE_ACTIONS:
+    if signal is None or action not in RAW_COUNT_READERS:
         return None
     others = [
         f"{item.field}={item.value}" for item in plan.evidence
-        if item.value and item.field in INPUT_ROLE_FIELDS and item.field != "expression_file"
+        if item.value and item.field in INPUT_ROLE_FIELDS and item.field not in ("expression_file", "table_file")
     ]
+    if action == "reduce_dimensions":  # 2026-11-30: the method and settings the plan had travel to the later step
+        return _normalize_then_reduce(signal.expression_file, plan.decision or {}, others)
     request = f"Normalize the expression matrix expression_file={signal.expression_file} first, then run {plan.workflow}"
     return request + (" with " + " ".join(others) if others else "") + "."
 
 
-def with_raw_count_note(plan, action: str):
-    """The plan with `raw_counts` set when its workflow reads a matrix that looks like raw counts (2026-11-05)."""
-    expression = next((item.value for item in plan.evidence if item.field == "expression_file" and item.value), None)
-    if action not in CHAINABLE_ACTIONS or not expression or plan.status == "respond_only":
+#: Plans whose matrix is checked for raw counts: the workflows reading an expression matrix, and PCA / t-SNE / UMAP
+#: (2026-11-30, user: remind that raw counts make the samples separate by sequencing depth).
+RAW_COUNT_READERS = CHAINABLE_ACTIONS | {"reduce_dimensions"}
+_DIMRED_SETTINGS = ("reduction_method", "n_components", "perplexity", "n_neighbors", "observations", "scale_data",
+                    "seed")
+
+
+def _normalize_then_reduce(matrix: str, decision: dict, others: list[str]) -> str:
+    """"Normalize first" for a dimension-reduction plan: SNAIL, then the same method on its output, with the plan's
+    settings as the chain's typed options (read back by lean_call._chain_held) and its groups file."""
+    from .data.dimension_reduction import METHOD_LABELS as DIMRED_LABELS
+
+    method = decision.get("reduction_method") or "pca"
+    held = "".join(f" DIMENSION-REDUCTION.{field}={decision[field]};" for field in _DIMRED_SETTINGS
+                   if decision.get(field) not in (None, ""))
+    held += "".join(f" DIMENSION-REDUCTION.{item};" for item in others if item.startswith("groups_file="))
+    return (f"Normalize the expression matrix expression_file={matrix} first, then run {DIMRED_LABELS[method]} "
+            f"(DIMENSION-REDUCTION) on the normalized matrix.{held}")
+
+
+def with_raw_count_note(plan, action: str, task: str = ""):
+    """The plan with `raw_counts` set when its workflow reads a matrix that looks like raw counts (2026-11-05).
+
+    2026-11-28 (user: "Normalize first" was offered for data already normalized, or that cannot be normalized): not
+    for a matrix a normalization here produced (its `.normalization.json` is beside it), nor when the request's own
+    words say the data are already normalized or on another scale (TPM, FPKM, CPM, log values, intensities)."""
+    field = "table_file" if action == "reduce_dimensions" else "expression_file"
+    expression = next((item.value for item in plan.evidence if item.field == field and item.value), None)
+    if action not in RAW_COUNT_READERS or not expression or plan.status == "respond_only":
+        return plan
+    if _already_normalized(expression, task):
         return plan
     return plan.model_copy(update={"raw_counts": raw_count_signal(expression)})
+
+
+_NORMALIZED_WORDS = re.compile(r"\b(?:already|previously)\s+(?:been\s+)?(?:quantile[- ])?normali[sz]ed\b"
+                               r"|\bnormali[sz]ed\s+(?:already|before|previously)\b|已(?:經)?(?:標準化|正規化)",
+                               re.IGNORECASE)
+
+
+def _already_normalized(expression: str, task: str) -> bool:
+    from .data.paths import _resolve_user_path
+    from .lean.request_facts import non_count_scale
+
+    try:
+        path = _resolve_user_path(expression)
+        if path.with_name(path.name + ".normalization.json").is_file():
+            return True
+    except (OSError, ValueError):
+        pass
+    return bool(task and (_NORMALIZED_WORDS.search(task) or non_count_scale(task)))

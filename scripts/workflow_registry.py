@@ -28,6 +28,7 @@ ActionName = Literal[
     "convert_expression",
     "normalize_expression",
     "build_priors",
+    "reduce_dimensions",
     "run_panda",
     "run_puma",
     "run_lioness_panda",
@@ -1529,6 +1530,20 @@ ACTION_DEFINITIONS: dict[ActionName, ActionDefinition] = {
         executor_defaults={
             "groups_file": "", "snail_aggregation": "median", "normalization_method": "snail", "gene_lengths_file": "",
         },
+        local=True,
+    ),
+    # PCA, t-SNE or UMAP on any numeric table (2026-11-30, user): an analysis step the lean decider plans, alone or after
+    # SNAIL, LIONESS-PANDA, SCORPION or PORCUPINE; it writes coordinates, a scatter plot and a record.
+    "reduce_dimensions": ActionDefinition(
+        "reduce_dimensions",
+        "DIMENSION-REDUCTION",
+        required_inputs=("table_file", "output_file"),
+        optional_inputs=("groups_file", "reduction_method", "observations", "n_components", "perplexity",
+                         "n_neighbors", "seed", "scale_data"),
+        executor_fields=("table_file", "output_file", "groups_file", "reduction_method", "observations",
+                         "n_components", "perplexity", "n_neighbors", "seed", "scale_data"),
+        executor_defaults={"groups_file": "", "reduction_method": "pca", "observations": "auto", "n_components": 2,
+                           "perplexity": 0, "n_neighbors": 0, "seed": 0, "scale_data": False},
         local=True,
     ),
     # SPONGE (kuijjerlab/sponge, 2026-11-08): a human TF motif prior and a TF PPI prior from JASPAR, Ensembl promoters and

@@ -67,6 +67,19 @@ def next_steps(prompt: NextTurnPrompt, policy, *, outputs: list[str], has_choice
         steps.append(_execute())
     elif kind == "recommended_workflow" and prompt.continuation_action in policy.workflows:
         steps.append(plan_step(policy, prompt.continuation_action))
+    elif kind == "recommended_workflow" and prompt.continuation_action in ("build_priors", "normalize_expression", "reduce_dimensions"):
+        # 2026-11-28: the next step of the request is a preparation step (SNAIL -> SPONGE -> LIONESS-PANDA); "continue"
+        # is what the prompt asks for, and the machine reads it by code (follow_up.chain_next_task).
+        from workflow_registry import ACTION_DEFINITIONS
+
+        name = ACTION_DEFINITIONS[prompt.continuation_action].workflow
+        steps.append(ReplyOption(
+            key=f"continue-{prompt.continuation_action}",
+            label=f"Continue: plan {name}",
+            description="Plans the next step of your request; nothing runs until you approve it.",
+            answer="continue",
+            resolution="command",
+        ))
     elif kind == "alternative_outcome" and prompt.alternative_action in policy.workflows:
         steps.append(_confirm(policy, prompt.alternative_action, "Yes, use {name}"))
     elif kind == "failed":

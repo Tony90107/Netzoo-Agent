@@ -5,7 +5,7 @@ from __future__ import annotations
 from ..engine.answer_buttons import buttons, buttons_mode
 from .contracts import MAX_OPTIONS, ReplyChoices, ReplyOption
 
-__all__ = ["ask_choices", "family_choices"]
+__all__ = ["ask_choices", "folder_offer_choices"]
 
 
 def ask_choices(core) -> ReplyChoices | None:
@@ -25,20 +25,29 @@ def ask_choices(core) -> ReplyChoices | None:
                         ordering="In the order the question names them.")
 
 
-def family_choices(core) -> ReplyChoices | None:
-    """clarify-menu-2026-11-01: on a CLARIFY, every result family as a button, with the row for the user's own words;
-    None when NETZOO_CLARIFY_MENU is off or the call is not a CLARIFY."""
-    import os
-
-    from ..interpretation.result_families import families
+def folder_offer_choices(core) -> ReplyChoices | None:
+    """R15c (2026-11-27, user): the lean question that offers one folder in data/ gets a button to use it; the row for
+    the user's own answer takes other paths. The click sends "yes", which `lean.local_inputs.with_chosen_folder` turns
+    into "yes, use the files in <folder>". An offer of several folders gets one button per folder, each naming it (a
+    bare "yes" there would answer several things at once); any other lean question gets none."""
+    from ..lean.local_inputs import chosen_folder, offered_folders
     from .phrases import clip
 
-    if os.environ.get("NETZOO_CLARIFY_MENU", "off").strip().lower() != "on" or core is None or core.kind != "CLARIFY":
+    if core is None or core.kind != "ASK" or len(core.facts) != 1:
         return None
-    options = [ReplyOption(key=f"family-{item['key']}", label=clip(item["text"][:1].upper() + item["text"][1:], 80),
-                           description=clip(", ".join(item["workflows"]), 260),
-                           answer=clip(f"I want {item['text']}.", 600))
-               for item in families()[:MAX_OPTIONS]]
-    return ReplyChoices(header="Result", question="Which kind of result do you want?", options=options,
-                        allow_other=True, ordering="Every kind of result the registered workflows give, in a fixed "
-                                                   "order; not a recommendation.")
+    question = core.facts[0].question
+    if folder := chosen_folder(question, "yes"):
+        return ReplyChoices(header="Answer", question=clip(question.splitlines()[-1], 400),
+                            options=[ReplyOption(key="answer-1", label=clip(f"Yes, use {folder}", 80), answer="yes")],
+                            allow_other=True, ordering="The one folder found; type your own paths instead if you prefer.")
+    # 2026-11-28: several folders fit; each gets a button that names its folder ("use the files in data/x"), which the
+    # next reading takes as a named folder. Not when the offer also asks something else: one click cannot answer both.
+    folders = offered_folders(question)
+    if len(folders) < 2 or "Also tell me:" in question:
+        return None
+    return ReplyChoices(header="Folder", question=clip(question.splitlines()[-1], 400),
+                        options=[ReplyOption(key=f"answer-{index}", label=clip(f"Use {folder}", 80),
+                                             answer=f"use the files in {folder}")
+                                 for index, folder in enumerate(folders, start=1)],
+                        allow_other=True, ordering="The folders found in data/, in the order listed; type your own "
+                                                   "paths instead if you prefer.")

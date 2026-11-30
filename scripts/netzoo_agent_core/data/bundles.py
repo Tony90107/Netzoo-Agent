@@ -137,6 +137,8 @@ def _content_verified_completion(
         if action == "run_scorpion":
             if not all(trial.get(name) for name in ("cell_expression_file", "motif_file", "ppi_file")):
                 continue
+            if field_name == "cell_expression_file" and not looks_single_cell(candidate):
+                continue
             _, valid = inspect_scorpion_inputs_impl(trial["cell_expression_file"], trial["motif_file"], trial["ppi_file"])
             if valid:
                 verified.append(candidate)
@@ -180,6 +182,141 @@ def _content_verified_completion(
     return field_name, _display_path(verified[0])
 
 
+# 2026-11-28 (user: "the file name is wrong but the content is right: it should still be picked"): when two or more
+# roles have no fitting file name, or the files whose names fit do not validate together, every assignment of the
+# folder's files to the open roles that their first lines allow is checked with the workflow's own validator, and one
+# is taken only when exactly one validates. A tie, or more files than the bounds below, is left for the user.
+MAX_CONTENT_FILES = 12
+MAX_CONTENT_TRIALS = 48
+_MATRIX_ROLES = frozenset({"expression_file", "cell_expression_file"})
+_EDGE_ROLES = frozenset({"motif_file", "ppi_file"})
+
+
+def _is_number(value: str) -> bool:
+    try:
+        float(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _shape_roles(path: Path) -> frozenset[str]:
+    """The input roles a table's first lines allow (a cheap filter; the workflow's validator decides)."""
+    if path.suffix.casefold() == ".gmt":
+        return frozenset({"pathway_file"})
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            lines = [line.rstrip("\r\n") for _, line in zip(range(8), handle) if line.strip()]
+    except OSError:
+        return frozenset()
+    rows = [line.split("\t") if "\t" in line else line.split(",") if path.suffix.casefold() == ".csv"
+            else line.split() for line in lines]
+    data = rows[1:] if len(rows) > 2 else rows  # the first row may be a header
+    shapes = set()
+    for row in data:
+        leading = next((index for index, value in enumerate(row) if _is_number(value.strip())), len(row))
+        if not all(_is_number(value.strip()) for value in row[leading:]):
+            return frozenset()
+        shapes.add((leading, len(row) - leading))
+    if len(shapes) != 1 and not all(numbers == 0 for _, numbers in shapes):
+        return frozenset()
+    leading, numbers = next(iter(shapes))
+    if leading == 1 and numbers >= 2:
+        return _MATRIX_ROLES
+    if leading == 2 and numbers == 1:
+        return _EDGE_ROLES
+    if leading == 2 and numbers >= 2:
+        return frozenset({"sample_network_file"})
+    if numbers == 0 and all(len(row) >= 3 for row in data):
+        return frozenset({"pathway_file"})
+    return frozenset()
+
+
+_TEN_X = ("matrix.mtx", "matrix.mtx.gz")
+SINGLE_CELL_MIN_ZEROS = 0.5
+"""A table found (not named) as SCORPION's cell matrix must be sparse: single-cell counts are mostly zeros (the
+shipped 10x toy: 92%), bulk counts are not (TCGA-OV 40 tumours: 0.5%), and SCORPION refuses bulk expression. Live
+check 2026-11-28: without this the bulk matrix of data/porcupine-demo-ov was offered as a single-cell matrix."""
+
+
+def looks_single_cell(path: Path) -> bool:
+    """A 10x Matrix Market directory, or a table whose first rows are at least half zeros and not only 0 and 1 (a
+    mutation table is sparse too)."""
+    if path.is_dir():
+        return any((path / name).is_file() for name in _TEN_X)
+    try:
+        import pandas as pd
+
+        frame = pd.read_csv(path, sep=None, engine="python", index_col=0, nrows=2000)
+        values = frame.apply(pd.to_numeric, errors="coerce").to_numpy()
+    except Exception:  # noqa: BLE001 - unreadable: not a matrix to offer
+        return False
+    import numpy as np
+
+    finite = values[np.isfinite(values)]
+    return (finite.size > 0 and float((finite == 0).mean()) >= SINGLE_CELL_MIN_ZEROS
+            and bool((finite > 1).any()))
+
+
+def _ten_x_directory(directory: Path) -> Path | None:
+    """The one 10x Matrix Market directory inside `directory`, if exactly one."""
+    found = [child for child in sorted(directory.iterdir()) if child.is_dir() and not child.is_symlink()
+             and looks_single_cell(child)] if directory.is_dir() else []
+    return found[0] if len(found) == 1 else None
+
+
+def _bundle_validates(action: str, values: dict[str, str]) -> bool:
+    """The workflow's own check of one complete set (identity across files; the gene authority is left to preflight)."""
+    try:
+        if action == "run_sambar":
+            return inspect_sambar_inputs_impl(values["mutation_file"], values["exon_size_file"],
+                                              values["cancer_gene_file"], values["pathway_file"])[1]
+        if action == "run_scorpion":
+            return inspect_scorpion_inputs_impl(values["cell_expression_file"], values["motif_file"],
+                                                values["ppi_file"])[1]
+        if action == "run_porcupine":
+            return inspect_porcupine_inputs_impl(values["sample_network_file"], values["pathway_file"])[1]
+        if action == "run_giraffe":
+            return inspect_giraffe_inputs_impl(values["expression_file"], values["motif_file"], values["ppi_file"])[1]
+        return _inspect_panda_inputs_impl(values["expression_file"], values["motif_file"], values["ppi_file"],
+                                          values.get("mirna_file", ""), check_gene_authority=False)[1]
+    except (KeyError, OSError, ValueError):
+        return False
+
+
+def _content_assignment(
+    action: str,
+    directory: Path,
+    values: dict[str, str],
+    open_fields: list[str],
+) -> dict[str, str] | None:
+    """The one assignment of the folder's files to `open_fields` that validates with `values`, or None."""
+    from itertools import permutations
+
+    if action == "run_otter" or not open_fields or not directory.is_dir():
+        return None
+    taken = {_resolve_user_path(value).resolve() for field, value in values.items()
+             if value and field not in open_fields}
+    files = sorted(path for path in directory.iterdir()
+                   if path.is_file() and not path.is_symlink() and path.resolve() not in taken
+                   and path.suffix.casefold() in {".tsv", ".tab", ".txt", ".csv", ".gmt"})
+    if len(files) > MAX_CONTENT_FILES:
+        return None
+    roles = {path: _shape_roles(path) for path in files}
+    trials = [dict(zip(open_fields, chosen)) for chosen in permutations(files, len(open_fields))
+              if all(field in roles[path] for field, path in zip(open_fields, chosen))
+              and ("cell_expression_file" not in open_fields
+                   or looks_single_cell(chosen[open_fields.index("cell_expression_file")]))]
+    if not trials or len(trials) > MAX_CONTENT_TRIALS:
+        return None
+    fixed = {field: value for field, value in values.items() if field not in open_fields}
+    valid = [trial for trial in trials
+             if _bundle_validates(action, {**fixed, **{field: _display_path(path) for field, path in trial.items()}})]
+    if len(valid) != 1:
+        return None
+    return {field: _display_path(path) for field, path in valid[0].items()}
+
+
 def _bundle_in_directory(
     action: str,
     directory: Path,
@@ -221,6 +358,16 @@ def _bundle_in_directory(
         values[field_name] = rendered
         candidates_by_field[field_name] = [rendered]
 
+    if action == "run_scorpion" and "cell_expression_file" not in explicit_inputs:
+        # A table found by name is SCORPION's cell matrix only when it is sparse; a 10x directory is one too.
+        named = values.get("cell_expression_file")
+        if named and not looks_single_cell(_resolve_user_path(named)):
+            values.pop("cell_expression_file")
+            candidates_by_field.pop("cell_expression_file", None)
+        if "cell_expression_file" not in values and (ten_x := _ten_x_directory(directory)) is not None:
+            values["cell_expression_file"] = _display_path(ten_x)
+            candidates_by_field["cell_expression_file"] = [values["cell_expression_file"]]
+
     content_completion = _content_verified_completion(
         action,
         directory,
@@ -232,6 +379,11 @@ def _bundle_in_directory(
         values[field_name] = value
         candidates_by_field[field_name] = [value]
         content_verified_fields.append(field_name)
+    still_open = [field_name for field_name in input_fields if field_name not in values]
+    if len(still_open) >= 2 and (assigned := _content_assignment(action, directory, values, still_open)):
+        values.update(assigned)
+        candidates_by_field.update({field_name: [value] for field_name, value in assigned.items()})
+        content_verified_fields.extend(assigned)
 
     missing_fields = tuple(
         field_name for field_name in input_fields if field_name not in values
@@ -295,7 +447,17 @@ def _bundle_in_directory(
             values.get("mirna_file", ""),
             check_gene_authority=False,
         )
-    if not valid:
+    if not valid and action != "run_otter":
+        # The files whose names fit do not validate together (a "motif.tsv" that holds something else): the roles the
+        # request did not give are filled from the folder's contents instead, when exactly one assignment validates.
+        open_fields = [field_name for field_name in input_fields if field_name not in explicit_inputs]
+        assigned = _content_assignment(action, directory, dict(explicit_inputs), open_fields)
+        if assigned is None:
+            return None
+        values.update(assigned)
+        candidates_by_field.update({field_name: [value] for field_name, value in assigned.items()})
+        content_verified_fields = list(assigned)
+    elif not valid:
         return None
     if "lioness" in action:
         sample_count, _ = _expression_sample_count(values["expression_file"])
@@ -310,8 +472,12 @@ def _bundle_in_directory(
             + (
                 " The "
                 + ", ".join(content_verified_fields)
-                + " role was verified from file contents because its filename did "
-                "not match the expected naming pattern."
+                + (" role was" if len(content_verified_fields) == 1 else " roles were")
+                + " verified from file contents: no file name identified "
+                + ("it" if len(content_verified_fields) == 1 else "them")
+                + ", or the files named for "
+                + ("it" if len(content_verified_fields) == 1 else "them")
+                + " did not fit the rest of the set."
                 if content_verified_fields
                 else ""
             )

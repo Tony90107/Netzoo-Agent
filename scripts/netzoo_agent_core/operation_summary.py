@@ -90,8 +90,6 @@ def _message_text(message: Any) -> str:
 
 
 _CONTINUATIONS = (
-    ("DATA_CONFIRMATION_APPROVED", "You confirmed the input files the agent found."),
-    ("DATA_CONFIRMATION_CORRECTED", "You corrected the input files the agent found."),
     ("accepted the previous capability recommendation", "You accepted the recommended workflow."),
     ("Selected input:", "You selected the inputs to use."),
 )
@@ -122,13 +120,6 @@ def _request(state: dict) -> tuple[str, str]:
             return _clip(goal.group(1), _REQUEST_CHARS), reply or _clip(goal.group(2), _REQUEST_CHARS)
         return _clip(text, _REQUEST_CHARS), reply
     return "", reply
-
-
-def _latest_human(state: dict) -> str:
-    for message in reversed(state.get("messages") or []):
-        if (getattr(message, "type", None) or (message.get("type") if isinstance(message, dict) else None)) == "human":
-            return _message_text(message)
-    return ""
 
 
 def _candidate_label(action: str) -> str:
@@ -321,7 +312,8 @@ def build_operation_summary(state: dict, result: dict | None = None, policy=None
          "purpose": _text(step.get("purpose"))}
         for step in plan.get("steps") or [] if isinstance(step, dict) and _text(step.get("action"))
     ]
-    confirmed = {field.casefold() for field in re.findall(r"CONFIRMED_INPUT_([a-z_]+)=", _latest_human(state), re.I)}
+    confirmation = state.get("input_confirmation") or {}  # repair phase 3: the user's answer, as data
+    confirmed = {field.casefold() for field in (confirmation.get("inputs") or {})} if confirmation.get("approved") else set()
     inputs = [
         {"field": _text(item.get("field")), "value": _text(item.get("value")),
          "status": "confirmed" if _text(item.get("field")).casefold() in confirmed else _text(item.get("status"))}
@@ -329,6 +321,9 @@ def build_operation_summary(state: dict, result: dict | None = None, policy=None
     ][:_LIST_ITEMS * 2]
 
     request, reply_to_agent = _request(state)
+    if confirmation:
+        reply_to_agent = ("You confirmed the input files the agent found." if confirmation.get("approved")
+                          else "You corrected the input files the agent found.")
     narrative: list[str] = []
     if request:
         narrative.append(f"You asked: “{request}”" + (

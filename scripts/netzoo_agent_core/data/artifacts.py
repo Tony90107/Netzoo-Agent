@@ -36,6 +36,7 @@ ARTIFACT_WRITE_ACTIONS = frozenset(
         "convert_expression",
         "normalize_expression",
         "build_priors",
+        "reduce_dimensions",
         "run_panda",
         "run_puma",
         "run_lioness_panda",
@@ -492,6 +493,25 @@ def validate_output_artifacts(
                 metrics.update(giraffe_metrics)
             except (OSError, ValueError) as error:
                 errors.append(f"GIRAFFE output contract could not be checked: {error}")
+    elif action == "reduce_dimensions":  # 2026-11-30: coordinates, plot and record, all three written
+        from .dimension_reduction import plot_path, record_path
+
+        if not decision.output_file:
+            errors.append("reduce_dimensions output_file is missing")
+        else:
+            output = _resolve_user_path(decision.output_file)
+            for path in (output, plot_path(output), record_path(output)):
+                if path.is_file() and path.stat().st_size:
+                    artifacts.append(str(path))
+                else:
+                    errors.append(f"dimension reduction output is missing: {path}")
+            if output.is_file():
+                try:
+                    import pandas as pandas_lib  # not "pd": a local import would shadow the module's name
+
+                    metrics["points"] = int(len(pandas_lib.read_csv(output, sep="\t")))
+                except (OSError, ValueError) as error:
+                    errors.append(f"coordinates table could not be read: {error}")
     elif action == "build_priors":
         from ..execution_sponge import validate_sponge_output
         if not decision.output_dir:

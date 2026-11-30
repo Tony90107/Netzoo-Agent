@@ -10,6 +10,8 @@ the budget or fails, nothing is checked and the turn is answered as before.
 
 from __future__ import annotations
 
+from .strict_fallback import structured
+
 import os
 import re
 import time
@@ -135,7 +137,11 @@ def _check_model(context):
     llm = getattr(context, "study_purpose_llm", None)
     model = getattr(context, "semantic_model_name", None)
     own = os.environ.get("OPENROUTER_CAPABILITY_MODEL")
-    if llm is not None and own and own != model:
+    from ..llm import reasoning_model
+
+    # 2026-11-27: the same reasoning model as the study purpose's (particle-1 for both) shared its 1,200 cap and the
+    # check came back cut off; a reasoning model always gets the check's own cap.
+    if llm is not None and own and (own != model or reasoning_model(own)):
         # Reasoning models spend output tokens before the answer (nemotron ~1.7k a call on the
         # seen sets), so the check's own model gets its own cap rather than the router's 1,200.
         # Log 414: on the 7 requests whose check came back undecodable, nemotron had spent the whole 6,000-token
@@ -279,7 +285,7 @@ def _condition_call(context, state, model, llm, pairs, usage, budget_warnings, r
     raw = payload = answers = None
     output_text, call_status = "", "failed"
     try:
-        adapter = llm.with_structured_output(schema, method="function_calling", include_raw=True, strict=True)
+        adapter = structured(llm, schema)
         payload, raw = semantic_payload(adapter.invoke(messages))
         if isinstance(payload, BaseModel):
             payload = payload.model_dump()
@@ -324,7 +330,7 @@ def _second_opinion_call(context, state, model, llm, pairs, usage, budget_warnin
     raw = payload = answers = None
     output_text, call_status = "", "failed"
     try:
-        adapter = llm.with_structured_output(schema, method="function_calling", include_raw=True, strict=True)
+        adapter = structured(llm, schema)
         payload, raw = semantic_payload(adapter.invoke(messages))
         if isinstance(payload, BaseModel):
             payload = payload.model_dump()
@@ -474,7 +480,7 @@ def request_capability_check(
         raw = payload = proposal = None
         output_text, call_status, retry = "", "failed", False
         try:
-            adapter = llm.with_structured_output(schema, method="function_calling", include_raw=True, strict=True)
+            adapter = structured(llm, schema)
             response = adapter.invoke(messages)
             raw = response.get("raw") if isinstance(response, dict) else None
             payload, raw = semantic_payload(response)
@@ -547,7 +553,7 @@ def request_capability_reread(context, state, user_task: str, passages: list[str
     raw = payload = reread = None
     output_text, call_status = "", "failed"
     try:
-        adapter = llm.with_structured_output(schema, method="function_calling", include_raw=True, strict=True)
+        adapter = structured(llm, schema)
         payload, raw = semantic_payload(adapter.invoke(messages))
         if isinstance(payload, BaseModel):
             payload = payload.model_dump()

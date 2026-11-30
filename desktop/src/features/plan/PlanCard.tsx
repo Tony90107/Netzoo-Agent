@@ -25,7 +25,23 @@ const EVIDENCE_LABEL: Record<string, string> = {
   missing: "missing",
 };
 
+/** Where this plan stands in a multi-step request ("Step 2 of 3"), from the steps its decision carries. */
+export function chainPosition(plan: WorkflowPlan): { step: number; total: number; next: string[] } | null {
+  const decision = plan.decision ?? {};
+  const then = typeof decision.then_action === "string" ? [decision.then_action] : [];
+  const later = Array.isArray(decision.later_actions)
+    ? decision.later_actions.filter((item): item is string => typeof item === "string")
+    : [];
+  const step = typeof decision.chain_step === "number" ? decision.chain_step : then.length ? 1 : 0;
+  if (!step) return null;
+  const next = [...then, ...later];
+  return { step, total: step + next.length, next };
+}
+
+const workflowLabel = (action: string) => action.replace(/^run_/, "").replace(/_/g, "-").toUpperCase();
+
 export function PlanCard({ plan, hash }: { plan: WorkflowPlan; hash: string | null }) {
+  const position = chainPosition(plan);
   return (
     <div className="plan">
       <div className="plan__head">
@@ -34,6 +50,12 @@ export function PlanCard({ plan, hash }: { plan: WorkflowPlan; hash: string | nu
           {STATUS_LABEL[plan.status]}
         </span>
       </div>
+      {position ? (
+        <p className="plan__chain">
+          Step {position.step} of {position.total}
+          {position.next.length ? ` · next: ${position.next.map(workflowLabel).join(" → ")}` : " · last step"}
+        </p>
+      ) : null}
       {plan.objective ? <p className="plan__objective">{plan.objective}</p> : null}
 
       {plan.evidence.length > 0 ? (
@@ -52,7 +74,9 @@ export function PlanCard({ plan, hash }: { plan: WorkflowPlan; hash: string | nu
 
       {plan.steps.length > 0 ? (
         <details className="plan__steps" open>
-          <summary>{plan.steps.length} step{plan.steps.length === 1 ? "" : "s"}</summary>
+          <summary>
+            {plan.steps.length} command{plan.steps.length === 1 ? "" : "s"} in this step
+          </summary>
           <ol>
             {plan.steps.map((step, index) => (
               <li key={`${step.action}-${index}`}>

@@ -64,6 +64,11 @@ class ContextualReplyResolution(BaseModel):
     selected_granularity: Granularity | None = None
 
 
+CHAIN_FIELDS = frozenset({"then_action", "later_actions", "chain_settings", "chain_step"})
+"""The steps a request carries after the continued one and their settings (2026-11-28): code-owned, never read from
+the user's text, so they are not request parameters."""
+
+
 class WorkflowContinuation(BaseModel):
     """CLI-selected workflow for one planning turn, never execution permission.
 
@@ -90,7 +95,7 @@ class WorkflowContinuation(BaseModel):
 
     @model_validator(mode="after")
     def validated_prior_parameters(self):
-        allowed = INPUT_ROLE_FIELDS | OUTPUT_ROLE_FIELDS | PARAMETER_FIELDS
+        allowed = INPUT_ROLE_FIELDS | OUTPUT_ROLE_FIELDS | PARAMETER_FIELDS | CHAIN_FIELDS
         if set(self.parameters) - allowed:
             raise ValueError("Continuation contains unsupported request fields.")
         TaskDecision.model_validate({
@@ -122,9 +127,54 @@ class MethodComparison(BaseModel):
         return actions
 
 
+
+class InputConfirmation(BaseModel):
+    """The user's answer to an input confirmation, as data beside their words (architecture repair phase 3,
+    2026-11-30).
+
+    Before, the answer became text -- "DATA_CONFIRMATION_APPROVED. PREVIOUS_ACTION=run_x. ... then run Y on it.
+    X.field=v; CONFIRMED_INPUT_f=path; SELECTED_FIELD=f." -- that regexes read back into a decision (R18), the
+    planner's bindings and the plan check's provenance: a lossy round trip (";" had to become ","; the user's folder
+    had to be re-read from the words). Now the confirmed plan's own decision is reused as it is, the files carry
+    their provenance as fields, and the turn's message is only what the user said. Built by the engine from a plan
+    it showed, never from the user's words, so it may ground "selected" provenance.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    approved: bool
+    decision: dict
+    """The confirmed plan's TaskDecision (model_dump): its workflow, chain, settings, organism and outputs."""
+    inputs: dict[str, str] = Field(default_factory=dict)
+    """Approved: every input the plan showed. Corrected: the inputs the user's answer gave (field=path)."""
+    selected: list[str] = Field(default_factory=list)
+    """Approved inputs the agent found (not given by the user): the user's approval makes them their choice."""
+    defaulted: list[str] = Field(default_factory=list)
+    """Outputs at the session's default location."""
+    provided: dict[str, str] = Field(default_factory=dict)
+    """What the plan showed as given by the user (inputs and outputs, e.g. output_file=outputs/my-net.tsv): still the
+    user's own values on this turn, whose words need not repeat them."""
+
+    @field_validator("inputs")
+    @classmethod
+    def input_roles_only(cls, inputs: dict[str, str]) -> dict[str, str]:
+        if set(inputs) - INPUT_ROLE_FIELDS:
+            raise ValueError("An input confirmation carries input roles only.")
+        return inputs
+
+    @model_validator(mode="after")
+    def a_decision_and_known_fields(self):
+        TaskDecision.model_validate(self.decision)
+        if (set(self.selected) - set(self.inputs) or set(self.defaulted) - OUTPUT_ROLE_FIELDS
+                or set(self.provided) - INPUT_ROLE_FIELDS - OUTPUT_ROLE_FIELDS):
+            raise ValueError("Selected fields must be confirmed inputs, defaulted ones outputs.")
+        return self
+
+
 __all__ = [
     "ContextualReplyResolution",
     "FollowUpContext",
+    "InputConfirmation",
     "MethodComparison",
     "ReplyIntent",
     "ReplyIntentDecision",

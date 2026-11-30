@@ -11,7 +11,6 @@ Off by default: NETZOO_COUNT_ANSWERS=shadow records `core.count_answer`, =on app
 """
 from __future__ import annotations
 
-import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -23,8 +22,9 @@ NUMBERS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "ei
 
 
 def count_answer_mode() -> str:
-    mode = os.environ.get("NETZOO_COUNT_ANSWERS", "off").strip().lower()
-    return mode if mode in ("shadow", "on") else "off"
+    from ..switches import value
+
+    return value("NETZOO_COUNT_ANSWERS")
 
 
 def _fold(text: str) -> str:

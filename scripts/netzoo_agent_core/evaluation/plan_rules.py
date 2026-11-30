@@ -28,18 +28,32 @@ def _path_literal_in_task(value: str | None, user_task: str) -> bool:
     return normalized_value in user_task
 
 
+def _named_in_named_folder(value: object, user_task: str) -> bool:
+    """2026-11-29: a file the request names by its bare name inside the one folder it names ("in data/x (counts.tsv)")
+    is provided, as the planner reads it (`planning.found_inputs.named_in_folder`)."""
+    from ..interpretation.input_bindings import request_input_bindings
+    from ..planning.found_inputs import named_in_folder
+
+    return named_in_folder(value, request_input_bindings(user_task).directory, user_task)
+
+
 def _evidence_contract_failures(
     evidence: list[InputEvidence],
     user_task: str,
     stated: Mapping[str, object] | None = None,
+    confirmation: Mapping[str, object] | None = None,
 ) -> list[str]:
     """*stated*: the turn requirements' stated values (plan item 2). A value the
     user stated in the request a continuation carries is provided too, though
-    the continuation's own text does not repeat it."""
+    the continuation's own text does not repeat it. *confirmation*: the engine's
+    InputConfirmation (repair phase 3); a file the user approved from the ones a
+    plan showed is selected with that value, though no text repeats the path."""
     failures: list[str] = []
     selected_fields = set(
         re.findall(r"SELECTED_FIELD=([a-z_]+)", user_task, flags=re.IGNORECASE)
     )
+    approved = (dict(confirmation.get("inputs") or {}) if confirmation and confirmation.get("approved") else {})
+    approved_selected = {name: approved[name] for name in (confirmation or {}).get("selected") or [] if name in approved}
     demo_allowed = _is_demo_request(
         user_task
     ) and not _mentions_unspecified_data_directory(user_task)
@@ -52,11 +66,13 @@ def _evidence_contract_failures(
             if not _path_literal_in_task(item.value, user_task) and not (
                 (stated or {}).get(item.field) is not None
                 and str(item.value) == str((stated or {})[item.field])
-            ):
+            ) and not _named_in_named_folder(item.value, user_task):
                 failures.append(
                     f"{item.field} is marked provided but its value is not in the user request"
                 )
         elif item.status == "selected":
+            if approved_selected.get(item.field) == str(item.value):
+                continue  # the user approved this very file (the engine's confirmation, never the user's words)
             if item.field not in selected_fields or not _path_literal_in_task(
                 item.value,
                 user_task,

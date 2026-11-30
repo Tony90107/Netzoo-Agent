@@ -54,7 +54,7 @@ def _check(task, quote, delivered):
 
 
 def test_off_by_default_the_overlap_form_refuses_and_jev_is_never_called(jev, monkeypatch):
-    monkeypatch.delenv("NETZOO_JEV_OVERLAP", raising=False)
+    monkeypatch.setenv("NETZOO_JEV_OVERLAP", "off")
     row = _check(SUBTYPES, SUBTYPES, ("sambar.subtypes",))
     assert row.status == "not_available" and jev == []
 

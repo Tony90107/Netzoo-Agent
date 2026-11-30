@@ -57,6 +57,7 @@ from .execution_sambar import inspect_sambar_inputs, run_sambar
 from .execution_lioness_dragon import run_lioness_dragon
 from .data.lioness_dragon import standardize_dragon_layer
 from .execution_normalization import normalize_expression
+from .execution_dimension_reduction import reduce_dimensions
 from .string_download import download_string
 
 from .data.tables import (
@@ -970,6 +971,7 @@ LOCAL_TOOL_EXECUTORS = {
     "run_cobra": run_cobra,
     "normalize_expression": normalize_expression,
     "build_priors": build_priors,
+    "reduce_dimensions": reduce_dimensions,
     "inspect_sambar_inputs": inspect_sambar_inputs,
     "run_sambar": run_sambar,
     "inspect_porcupine_inputs": inspect_porcupine_inputs,

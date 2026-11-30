@@ -119,7 +119,7 @@ def test_off_by_default_and_not_on_a_verified_refusal(monkeypatch, wired):
     monkeypatch.setattr(call, "fact_model", lambda c: pytest.fail("model called"))
     verified = gap("jev_answer", "You answered x. So PANDA cannot do this as you asked.")
     assert call.apply_general_background(context, {}, None, verified, "t", _Usage(), [])[0] is verified
-    monkeypatch.delenv("NETZOO_GENERAL_BACKGROUND")
+    monkeypatch.setenv("NETZOO_GENERAL_BACKGROUND", "off")
     core = gap()
     assert call.apply_general_background(context, {}, None, core, "t", _Usage(), [])[0] is core
     assert events == []

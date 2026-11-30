@@ -16,8 +16,6 @@ from ..interpretation.semantic_goal import publish_routing_progress
 from ..llm import latest_user_message, latest_user_task
 from ..planning import build_workflow_plan, render_plan
 from .context import _GraphContext, record_event
-from .contract_veto_call import apply_contract_veto
-from .hybrid_gate_call import apply_hybrid_gates
 from .jev_guard_call import apply_jev_guard, start_jev
 from .operation_authority import with_operation_authority
 from .router_invocation import invoke_router
@@ -29,6 +27,10 @@ __all__: list[str] = []
 def classify_task(context: _GraphContext, state: AgentState) -> dict:
     _trace("intent", "Interpreting the request and capability boundaries")
     user_task = latest_user_task(state["messages"])
+    if state.get("input_confirmation"):  # repair phase 3: the confirmed plan's own decision, read by no model
+        from .confirmed_inputs import classify_confirmation
+
+        return classify_confirmation(context, state)
     from .lean_call import classify_lean, lean_applies  # lean decider (NETZOO_LEAN_DECIDER=on), 2026-11-20
 
     if lean_applies(state, user_task) and (lean_result := classify_lean(context, state, user_task)) is not None:
@@ -60,12 +62,7 @@ def classify_task(context: _GraphContext, state: AgentState) -> dict:
             update={"request_sha256": requirements.source_sha256})})
     # Core decision spec: the turn's four-way call; phase 1 acts on CLARIFY (nothing selected or run), the rest shadow.
     core = decide_core(decision, user_task, reason_code=invocation.reason_code)
-    # Options-first decision step 7 (2026-10-18): the hard gates judge a DO's workflows before any is runnable.
-    core, usage, budget_warnings = apply_hybrid_gates(
-        context, state, decision, core, user_task, invocation.usage, invocation.budget_warnings)
-    # Hybrid spec 2026-10-19: the contract veto replaces the hard gates at the same hook (both off by default).
-    core, usage, budget_warnings = apply_contract_veto(context, state, decision, core, user_task, usage,
-                                                       budget_warnings)
+    usage, budget_warnings = invocation.usage, invocation.budget_warnings
     # Jev guard (PLAN-FRESH.md): a confident Jev CLARIFY/ASK may turn a DO or DECLINE into that question, never more.
     core = apply_jev_guard(context, state, decision, core, user_task, jev)
     from ..interpretation.stated_inputs import porcupine_on_aggregate_core  # dev-bank D011
@@ -77,9 +74,6 @@ def classify_task(context: _GraphContext, state: AgentState) -> dict:
     from .jev_forms_call import apply_data_first
 
     core = apply_data_first(context, state, core, user_task)
-    from .declined_conditions_call import apply_declined_conditions  # declined-conditions: off by default
-
-    core = apply_declined_conditions(context, state, core, user_task)
     # agent-answer-anchor: an answer to an agent question on a code-anchored contract line, read by Jev.
     from .agent_answer_call import apply_agent_answer
 
@@ -152,6 +146,7 @@ def plan_task(context: _GraphContext, state: AgentState) -> dict:
         project_policy=state.get("project_policy"),
         requirements=state.get("request_requirements"),
         content_mapper=mapper,
+        input_confirmation=state.get("input_confirmation"),
     )
     profile = UserProfile.model_validate(state.get("profile"))
     pending_preferences = context.profile_store.pending(

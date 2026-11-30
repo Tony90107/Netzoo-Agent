@@ -15,7 +15,7 @@ from ..settings import INPUT_ROLE_FIELDS, OUTPUT_ROLE_FIELDS
 
 __all__ = ["recheck_task"]
 
-_MARKERS = ("PREVIOUS_ACTION=", "CONFIRMED_", "SELECTED_FIELD=", "CORRECTED_INPUT_", "CARRIED_DISCOVERED_FIELD=")
+_MARKERS = ("PREVIOUS_ACTION=", "CONFIRMED_", "SELECTED_FIELD=", "CARRIED_DISCOVERED_FIELD=")
 _EXTENSIONS = r"(?:tsv|tab|txt|csv|gmt|npy|h5|hdf|gz)"
 # A path from a root may hold spaces, typed or escaped by a terminal drop ("/Users/me/LLM AGENT/expr.tsv",
 # "LLM\ AGENT"); it ends at the first data file name, so words after it are not part of it.

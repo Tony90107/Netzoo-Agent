@@ -9,7 +9,7 @@ from netzoo_agent_core import TaskDecision, build_workflow_plan  # noqa: E402
 from netzoo_agent_core.cli.slash_commands import handle_slash_command  # noqa: E402
 from netzoo_agent_core.cli.clarification import (  # noqa: E402
     clarification_prompt,
-    input_confirmation_continuation,
+    input_confirmation,
 )
 from netzoo_agent_core.contracts import PlanEvaluationResult  # noqa: E402
 from netzoo_agent_core.data.tables import _inspect_panda_inputs_impl  # noqa: E402
@@ -108,13 +108,9 @@ def test_preflight_error_accepts_corrected_input_assignments(tmp_path):
         f"Run PANDA using {expression}, {motif}, and {ppi}.",
     )
 
-    continuation = input_confirmation_continuation(
-        plan,
-        f"motif_file={motif}",
-        approved=False,
-    )
+    confirmation = input_confirmation(plan, f"motif_file={motif}", approved=False)
 
-    assert "CORRECTED_INPUT_motif_file=" in continuation
+    assert not confirmation.approved and confirmation.inputs == {"motif_file": str(motif)}
 
 
 def test_valid_explicit_inputs_pass_preflight_and_execute_rechecks_contents(

@@ -7,14 +7,14 @@ only a DO into DECLINE `jev_answer` on a confident `fails`. Any failure leaves t
 """
 from __future__ import annotations
 
-import os
 
 __all__ = ["agent_answer_mode", "apply_agent_answer", "asked_agent_question"]
 
 
 def agent_answer_mode() -> str:
-    mode = os.environ.get("NETZOO_AGENT_ANSWERS", "off").strip().lower()
-    return mode if mode in ("shadow", "on") else "off"
+    from ..switches import value
+
+    return value("NETZOO_AGENT_ANSWERS")
 
 
 def asked_agent_question(task_state) -> dict | None:

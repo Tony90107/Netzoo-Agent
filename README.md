@@ -218,9 +218,9 @@ variable with a comment.
 | `OPENROUTER_API_KEY` | — | Required |
 | `OPENROUTER_MODEL`, `OPENROUTER_ROUTER_MODEL`, `OPENROUTER_SEMANTIC_MODEL` | `openai/gpt-4o-mini` | Models for replies, routing and reading the request |
 | `NETZOO_RESPONSE_MODEL_ALLOWLIST`, `NETZOO_ROUTER_MODEL_ALLOWLIST` | gpt-4o-mini | Guard rails that stop a request reaching an expensive model. Widen them on purpose only |
-| `NETZOO_MAX_TASK_TOKENS` | 20000–30000 | Token budget per task |
+| `NETZOO_MAX_TASK_TOKENS` | 100000 | Token budget per task (a folder offer, its file-role read and the confirmation turn need more than 30000) |
 | `NETZOO_WEB_PORT` | `8080` | Port of the browser UI |
-| `NETZOO_*` feature flags | see `.env.example` | Decision layers, all on by default except `NETZOO_CLARIFY_MENU` |
+| `NETZOO_*` feature flags | see `.env.example` | Decision layers, all on by default |
 | `TAVILY_API_KEY`, `CONTEXT7_API_KEY`, `NCBI_API_KEY` | empty | Optional lookups |
 
 The agent was developed and evaluated with `gpt-4o-mini`. Other models can work, but they are untested.

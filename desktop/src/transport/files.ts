@@ -7,6 +7,8 @@
  * path comes back alongside, for display only, so someone can find the file
  * in Finder.
  */
+import { invoke } from "@tauri-apps/api/core";
+
 import { DaemonConfig } from "./daemon";
 
 export type FileEntry = {
@@ -108,6 +110,8 @@ export type SessionSummary = {
 };
 
 export type EffectiveSettings = {
+  /** Every behaviour switch's value the daemon runs with (scripts/netzoo_agent_core/switches.py). */
+  switches?: Record<string, string>;
   models: Record<string, string>;
   allowlists: Record<string, string>;
   limits: Record<string, number>;
@@ -332,4 +336,17 @@ export function forgetEpisode(config: DaemonConfig, episodeId: string): Promise<
 }
 export function forgetPreference(config: DaemonConfig, key: string): Promise<void> {
   return remove(config, `/v1/memory/preferences/${encodeURIComponent(key)}`);
+}
+
+/** Whether this window runs in the desktop shell, which can hand a file to another app. */
+export function canOpenExternally(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+/**
+ * Open an output in the app the system uses for its type, or (with `reveal`)
+ * show it in Finder. The shell refuses any path outside `outputs/`.
+ */
+export async function openOutputExternally(path: string, reveal = false): Promise<void> {
+  await invoke("open_output_file", { path, reveal });
 }

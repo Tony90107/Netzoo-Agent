@@ -21,6 +21,7 @@ import {
   previewFile,
 } from "../../transport/files";
 import { TagChips } from "../sessions/TagEditor";
+import { OpenExternally } from "./OpenExternally";
 import { OutputsBySession } from "./OutputsBySession";
 import { OutputTagEditor } from "./OutputTags";
 import { ReportDialog } from "./ReportDialog";
@@ -265,6 +266,7 @@ export function FilesPane({ config, initialPath, onOpenSession, refreshToken }: 
                 ← back
               </button>
               <span className="fv__name">{preview.path.split("/").pop()}</span>
+              <OpenExternally path={preview.path} />
               {preview.kind === "text" && isMarkdown(preview.path) ? (
                 <div className="fv__modes" role="group" aria-label="Show the file as">
                   <button type="button" aria-pressed={readable} onClick={() => setReadable(true)}>Readable</button>
@@ -301,7 +303,7 @@ export function FilesPane({ config, initialPath, onOpenSession, refreshToken }: 
                 </li>
               ) : null}
               {listing.entries.map((entry) => (
-                <li key={entry.path}>
+                <li key={entry.path} className="fl__item">
                   <button
                     className="fl__row"
                     title={`${entry.path}${entry.kind === "file" ? ` · Modified ${fullTime(new Date(entry.modified_at * 1000).toISOString(), zone)}` : ""}`}
@@ -316,6 +318,7 @@ export function FilesPane({ config, initialPath, onOpenSession, refreshToken }: 
                       <span className="fl__size">{formatBytes(entry.size_bytes)}</span>
                     ) : null}
                   </button>
+                  {entry.kind === "file" ? <OpenExternally path={entry.path} compact /> : null}
                 </li>
               ))}
             </ul>

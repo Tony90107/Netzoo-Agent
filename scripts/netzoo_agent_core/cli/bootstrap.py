@@ -29,7 +29,7 @@ from ..settings import DEFAULT_ROUTER_MODEL, PROJECT_ROOT, TRACE_ROOT
 from ..trace_store import LocalTraceStore
 from ..trace_sync import TraceSyncWorker
 from ..tracing import TraceRecorder
-from .reply_resolution import ContextualReplyResolver
+from .reply_resolution import ContextualReplyResolver, reply_max_tokens
 
 __all__: list[str] = []
 
@@ -219,7 +219,9 @@ def bootstrap_runtime(
     not have.
     """
     from ..provider_config import llm_api_key
+    from ..switches import check_environment
 
+    check_environment()  # repair phase 2: a switch set to a value it does not allow stops here, never reads as "off"
     if not llm_api_key():
         raise SystemExit(
             "Missing OPENROUTER_API_KEY (or a provider key saved in the desktop Settings). "
@@ -357,7 +359,7 @@ def build_model_layer(args, memory_runtime: MemoryRuntime, policy: ProjectPolicy
     reply_llm = build_llm(
         args.router_model,
         0.0,
-        max_output_tokens=min(args.router_max_tokens, 256),
+        max_output_tokens=min(args.router_max_tokens, reply_max_tokens(args.router_model)),
         timeout_seconds=args.llm_timeout,
     )
     reply_model = reply_llm.with_structured_output(
@@ -371,7 +373,7 @@ def build_model_layer(args, memory_runtime: MemoryRuntime, policy: ProjectPolicy
         task_token_budget=args.max_task_tokens,
         recorder=recorder,
         price_catalog=PriceCatalog.from_environment(),
-        max_output_tokens=min(args.router_max_tokens, 256),
+        max_output_tokens=min(args.router_max_tokens, reply_max_tokens(args.router_model)),
     )
     return app, reply_resolver
 

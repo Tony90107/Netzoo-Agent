@@ -5,6 +5,8 @@ model, no budget or a failed call leaves the check as it was.
 
 from __future__ import annotations
 
+from .strict_fallback import structured
+
 import time
 
 from ..contracts import HumanMessage, SystemMessage
@@ -38,7 +40,7 @@ def invoke_settings_read(llm, task: str, workflow: str):
     messages, input_text = settings_read_input(task, workflow)
     raw = None
     try:
-        adapter = llm.with_structured_output(schema, method="function_calling", include_raw=True, strict=True)
+        adapter = structured(llm, schema)
         payload, raw = semantic_payload(adapter.invoke(messages))
         read = schema.model_validate(payload.model_dump() if hasattr(payload, "model_dump") else payload)
         return read, raw, input_text, read.model_dump_json(), None

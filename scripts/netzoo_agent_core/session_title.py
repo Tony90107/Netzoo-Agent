@@ -14,7 +14,6 @@ condenses that request into a few words. It is a label, not a fact the agent act
 
 from __future__ import annotations
 
-import os
 import re
 import threading
 from pathlib import Path
@@ -79,7 +78,9 @@ def ensure_auto_title(session_id: str, model: str, *, sessions_root: Path | None
 def start_auto_title(session_id: str, models: dict | str, sessions_root: Path | None = None) -> None:
     """Name the session in the background with its router model, so the reply is never held up by it."""
     model = models if isinstance(models, str) else str((models or {}).get("router") or "")
-    if not session_id or not model or os.environ.get("NETZOO_AUTO_TITLE", "on").strip().lower() == "off":
+    from .switches import on
+
+    if not session_id or not model or not on("NETZOO_AUTO_TITLE"):
         return
     with _attempted_lock:
         # One call in flight per session, and a bounded number of tries for one with no key or no network.

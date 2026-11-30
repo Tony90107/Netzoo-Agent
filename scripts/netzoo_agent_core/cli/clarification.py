@@ -9,6 +9,7 @@ from workflow_registry import ACTION_DEFINITIONS, registered_actions_for_family
 
 from ..contracts import (
     ClarificationInputError,
+    InputConfirmation,
     InputEvidence,
     LIONESS_MODE_QUESTION,
     TaskDecision,
@@ -39,7 +40,7 @@ __all__ = [
     "preference_confirmation_prompt",
     "preference_continuation",
     "input_confirmation_prompt",
-    "input_confirmation_continuation",
+    "input_confirmation",
 ]
 
 _NOT_A_PATH = frozenset({"y", "yes", "n", "no", "ok", "okay"})
@@ -171,9 +172,32 @@ def _normalization_continuation(decision: TaskDecision, assignments: dict[str, s
     for field_name in ("expression_file", "groups_file", "gene_lengths_file", "output_file"):
         if value := assignments.get(field_name) or getattr(decision, field_name, None):
             parts.append(f"{field_name}={value}")
-    if decision.then_action:
-        parts.append(f"then run {ACTION_DEFINITIONS[decision.then_action].workflow} on it")
-    return "; ".join(parts) + "."
+    parts += [f"then run {ACTION_DEFINITIONS[action].workflow} on it" for action in _later_steps(decision)]
+    return "; ".join(parts) + "." + _settings_text(decision)
+
+
+def _later_steps(decision: TaskDecision) -> list[str]:
+    """The steps the plan carries after this one: its then_action, then later_actions (2026-11-28)."""
+    return list(dict.fromkeys([*([decision.then_action] if decision.then_action else []), *decision.later_actions]))
+
+
+def _settings_text(decision: TaskDecision) -> str:
+    """The run settings the plan already holds, as assignments a continuation carries ("PORCUPINE.n_cores=8;"): this
+    step's own and the ones the request gave its later steps (2026-11-28: the approved confirmation once dropped
+    them, and PORCUPINE ran with its defaults)."""
+    from ..lean.stated_settings import as_assignments
+
+    workflow = ACTION_DEFINITIONS[decision.action].workflow if decision.action in ACTION_DEFINITIONS else None
+    def word(value):
+        return ",".join(map(str, value)) if isinstance(value, list) else value
+
+    # 2026-11-29 (live): text settings too -- SCORPION's group_by=sample was lost after "y", and one network was built
+    # from all cells instead of one per sample.
+    own = {f"{workflow}.{control.name}": word(getattr(decision, control.name, None))
+           for control in (ACTION_DEFINITIONS[decision.action].controls if workflow else ())
+           if control.control_type in ("integer", "number", "boolean", "enum", "string", "string_list")}
+    step = f" CHAIN_STEP={decision.chain_step};" if decision.chain_step else ""
+    return as_assignments({**own, **decision.chain_settings}) + step
 
 
 def bundle_clarification_continuation(plan: WorkflowPlan, answer: str) -> str:
@@ -427,85 +451,35 @@ def input_confirmation_prompt(plan: WorkflowPlan, *, correction: bool = False) -
     )
 
 
-def input_confirmation_continuation(
-    plan: WorkflowPlan,
-    answer: str,
-    *,
-    approved: bool,
-) -> str:
-    """Turn a yes/no or corrected-path answer into a typed planning continuation."""
-    decision = TaskDecision.model_validate(plan.decision)
-    prefix = "DATA_CONFIRMATION_APPROVED" if approved else "DATA_CONFIRMATION_CORRECTED"
-    continuation = (
-        f"{prefix}. PREVIOUS_ACTION={decision.action}. Continue the previous "
-        f"{plan.workflow} task; do not treat this as a new conceptual question."
-    )
-    if plan.workflow_handoff is not None:
-        handoff = plan.workflow_handoff
-        continuation += (
-            f" Preserve the validated {handoff.producer_workflow} downstream handoff to "
-            f"{handoff.consumer_workflow or 'the registered consumer'} "
-            "with the same sample IDs and gene order."
-        )
-    # Input confirmation is about inferred file roles, not permission to replace
-    # already parsed run controls. Keep the organism and output destinations in
-    # the trusted continuation so the second planning pass cannot silently fall
-    # back to a default output or lose the gene-validation scope.
-    # A preflight failure can ask for the organism rather than a path: gene
-    # symbols cannot be checked without one. Until now that request was
-    # unanswerable here, because only file roles were accepted — the single
-    # correction the error told the reader to make was the one this refused.
-    # The same reader the rest of the system uses parses it, so `taxon=human`,
-    # `species=Homo sapiens` and the Chinese forms all mean here what they
-    # mean in a request.
-    answered_taxon = None if approved else extract_explicit_taxon(answer)
-    for field_name in ("taxon", "output_file", "lioness_output", "output_dir"):
-        value = getattr(decision, field_name, None)
-        if field_name == "taxon" and answered_taxon:
-            value = answered_taxon
-        if value:
-            continuation += f" {field_name}={value};"
-    if approved:
-        for item in plan.evidence:
-            if (
-                item.value
-                and item.field not in {"output_file", "lioness_output", "output_dir"}
-            ):
-                continuation += f" CONFIRMED_INPUT_{item.field}={item.value};"
-        return _with_normalization_request(decision, {}, continuation)
+def input_confirmation(plan: WorkflowPlan, answer: str, *, approved: bool) -> InputConfirmation:
+    """The user's yes or corrected paths for the files a plan showed, as data (architecture repair phase 3).
 
-    assignments = re.findall(
-        r"([a-z_]+)\s*=\s*([^\s,;]+)",
-        answer,
-        flags=re.IGNORECASE,
-    )
-    allowed = {
-        item.field
-        for item in plan.evidence
-        if item.field not in {"output_file", "lioness_output", "output_dir"}
-    }
-    corrected = {
-        field_name: value.strip("'\".。")
-        for field_name, value in assignments
-        if field_name in allowed
-    }
-    if not corrected and not answered_taxon:
-        raise ClarificationInputError(
-            "Provide a corrected input as field=path, or the organism as "
-            "taxon=human."
-        )
-    for field_name, value in corrected.items():
-        continuation += f" CORRECTED_INPUT_{field_name}={value};"
-    return _with_normalization_request(decision, corrected, continuation)
-
-
-def _with_normalization_request(decision: TaskDecision, corrected: dict[str, str], continuation: str) -> str:
-    """A normalization's confirmation continuation leads with the request itself (live 2026-11-05).
-
-    The generic "Continue the previous task" text names neither the chosen method nor the workflow to run
-    after it, so the second planning pass fell back to SNAIL and dropped then_action. The request is restated
-    with both as assignments, the same form the method-choice continuation uses.
+    The plan's own decision is carried as it is -- its workflow, the steps it chains, their settings, the organism and
+    the outputs -- so nothing is re-read from words; the files carry their provenance. A correction may also give
+    the organism (a preflight that cannot check gene symbols without one asks for it): `taxon=human`,
+    `species=Homo sapiens` and the Chinese forms are read by the same reader the rest of the system uses.
     """
-    if decision.action != "normalize_expression" or not decision.normalization_method:
-        return continuation
-    return _normalization_continuation(decision, corrected) + " " + continuation
+    decision = TaskDecision.model_validate(plan.decision)
+    outputs = {"output_file", "lioness_output", "output_dir"}
+    provided = {item.field: str(item.value) for item in plan.evidence if item.value and item.status == "provided"}
+    if approved:
+        shown = [item for item in plan.evidence if item.value and item.field not in outputs]
+        return InputConfirmation(
+            approved=True, decision=decision.model_dump(),
+            inputs={item.field: str(item.value) for item in shown},
+            # a file the agent found and the user approved is the user's choice ("you chose it"), not a path they gave
+            selected=[item.field for item in shown if item.status != "provided"],
+            defaulted=[item.field for item in plan.evidence
+                       if item.value and item.field in outputs and item.status == "defaulted"],
+            provided=provided)
+    answered_taxon = extract_explicit_taxon(answer)
+    allowed = {item.field for item in plan.evidence if item.field not in outputs}
+    corrected = {field_name: value.strip("'\".。")
+                 for field_name, value in re.findall(r"([a-z_]+)\s*=\s*([^\s,;]+)", answer, flags=re.IGNORECASE)
+                 if field_name in allowed}
+    if not corrected and not answered_taxon:
+        raise ClarificationInputError("Provide a corrected input as field=path, or the organism as taxon=human.")
+    if answered_taxon:
+        decision = decision.model_copy(update={"taxon": answered_taxon})
+    return InputConfirmation(approved=False, decision=decision.model_dump(), inputs=corrected,
+                             provided={name: value for name, value in provided.items() if name not in corrected})

@@ -43,6 +43,7 @@ def evaluate_plan(context: _GraphContext, state: AgentState) -> dict:
         latest_user_message(state["messages"]),
         state.get("project_policy"),
         requirements=state.get("request_requirements"),
+        input_confirmation=state.get("input_confirmation"),
     )
     _trace(
         "review",

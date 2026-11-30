@@ -28,8 +28,9 @@ _READS: dict[str, list[dict]] = {}
 
 
 def overlap_mode() -> str:
-    mode = os.environ.get("NETZOO_JEV_OVERLAP", "off").strip().lower()
-    return mode if mode in ("shadow", "on") else "off"
+    from ..switches import value
+
+    return value("NETZOO_JEV_OVERLAP")
 
 
 def _cache_path() -> Path | None:

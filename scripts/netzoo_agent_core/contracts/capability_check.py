@@ -12,7 +12,6 @@ quotes and sentence coverage are checked in code
 
 from __future__ import annotations
 
-import os
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -111,7 +110,9 @@ def schema_version() -> int:
     and again for the request. 2: once, for the request, each with the asked results it applies to. Set by
     NETZOO_CHECK_SCHEMA; 1 until the user accepts another. 3 (ROUND-05): shape 1, but an ask's settings point to the
     request's description of each setting rather than repeating it (ROUND-04: shape 2 was not adopted)."""
-    return {"2": 2, "3": 3}.get(os.environ.get("NETZOO_CHECK_SCHEMA", "1").strip(), 1)
+    from ..switches import value
+
+    return int(value("NETZOO_CHECK_SCHEMA"))
 
 
 _ASK_METHOD_FIELDS_V2 = ("adds", "named_method", "named_method_quote")

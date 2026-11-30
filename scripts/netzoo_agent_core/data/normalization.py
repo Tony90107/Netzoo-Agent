@@ -432,10 +432,13 @@ def raw_counts_line(signal, workflow: str) -> str:
         f"values up to {signal.max_value:,.0f}, {signal.whole_share:.0%} of the non-zero ones whole numbers "
         "(as in expected counts such as RSEM's)"
     )
+    effect = ("so the first components can separate the samples by sequencing depth rather than by biology"
+              if workflow == "DIMENSION-REDUCTION" else  # 2026-11-30: PCA / t-SNE / UMAP place samples, not genes
+              "so depth alone can make genes vary together across samples")
     return (
-        f"- Expression values: look like raw counts -- {values}, and the "
-        f"{signal.samples} sample totals range from {signal.total_min:,.0f} to {signal.total_max:,.0f} "
+        f"- {'Table' if workflow == 'DIMENSION-REDUCTION' else 'Expression'} values: look like raw counts -- {values}, "
+        f"and the {signal.samples} sample totals range from {signal.total_min:,.0f} to {signal.total_max:,.0f} "
         f"({signal.total_max / signal.total_min:.1f}-fold). In raw counts every gene of a sample scales with its "
-        "sequencing depth, so depth alone can make genes vary together across samples. "
+        f"sequencing depth, {effect}. "
         f"'Normalize first' normalizes this matrix (SNAIL by default), then plans {workflow} on the normalized matrix."
     )

@@ -13,7 +13,6 @@ Two layers, kept apart:
 
 from __future__ import annotations
 
-import os
 import re
 
 from pydantic import BaseModel, Field
@@ -40,8 +39,10 @@ class GeneralBackground(BaseModel):
 
 
 def background_mode() -> str:
-    """NETZOO_GENERAL_BACKGROUND: off (default) or on."""
-    return "on" if os.environ.get("NETZOO_GENERAL_BACKGROUND", "off").strip().lower() == "on" else "off"
+    """NETZOO_GENERAL_BACKGROUND: on (default, as the app ships) or off."""
+    from ..switches import value
+
+    return value("NETZOO_GENERAL_BACKGROUND")
 
 
 def wanted(core) -> bool:

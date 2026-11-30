@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -193,7 +192,9 @@ def run_smoke_tests() -> str:
     else:
         overall = "PASS"
 
-    online_setting = os.environ.get("NETZOO_GENE_ONLINE_LOOKUP", "auto")
+    from ..switches import value
+
+    online_setting = value("NETZOO_GENE_ONLINE_LOOKUP")
     lines = [
         "NetZoo smoke tests (preflight only; no workflow executed)",
         f"Configuration: NETZOO_GENE_ONLINE_LOOKUP={online_setting}",

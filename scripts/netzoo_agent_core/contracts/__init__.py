@@ -64,6 +64,7 @@ from .decisions import (  # noqa: F401 -- direct internal import without public 
 from .interaction import (  # noqa: F401 -- direct imports without widening __all__
     ContextualReplyResolution,
     FollowUpContext,
+    InputConfirmation,
     ReplyIntent,
     ReplyIntentDecision,
     WorkflowConversationFact,

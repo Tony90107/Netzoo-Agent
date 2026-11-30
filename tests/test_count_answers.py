@@ -66,7 +66,7 @@ def events(monkeypatch):
 
 
 def test_modes(events, monkeypatch):
-    monkeypatch.delenv("NETZOO_COUNT_ANSWERS", raising=False)
+    monkeypatch.setenv("NETZOO_COUNT_ANSWERS", "off")
     assert call.apply_count_answer(None, _state(), DO, "task") is DO and events == []
     monkeypatch.setenv("NETZOO_COUNT_ANSWERS", "shadow")
     assert call.apply_count_answer(None, _state(), DO, "task") is DO

@@ -22,11 +22,15 @@ class TraceRecorder:
         run_id = self.store.start_run(
             {"session_id": session_id, "profile_id": profile_id}
         )
+        from .switches import code_version, snapshot, snapshot_sha256
+
+        switches = snapshot()  # repair phase 2: the configuration this run decided under, and the code it ran
         self.append(
             run_id,
             "run.started",
             "cli",
-            {"session_id": session_id, "profile_id": profile_id},
+            {"session_id": session_id, "profile_id": profile_id, "switches": switches,
+             "switches_sha256": snapshot_sha256(switches), "code": code_version()},
         )
         return run_id
 

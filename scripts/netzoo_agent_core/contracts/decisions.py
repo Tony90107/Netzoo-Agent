@@ -7,6 +7,9 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from workflow_registry import ActionName, ArtifactType, IntentType, PreferenceKey, RecommendedAction
 
+ChainAction = RecommendedAction | Literal["build_priors", "normalize_expression", "reduce_dimensions"]
+"""A step of a multi-step request: a workflow, or a preparation step planned by the lean call (2026-11-28)."""
+
 from .applicability import CandidateApplicability
 from .authorization import OperationAuthorization
 from .capability_check import CapabilityCheck, RunVerdict
@@ -206,7 +209,16 @@ class TaskDecision(BaseModel):
     )
     # The workflow a "normalize, then run X" request names: planned on the next turn with the normalized matrix as
     # its expression input, after the normalization has run. Code-owned; omitted from dumps while unset.
-    then_action: RecommendedAction | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 2026-11-28: a preparation step may come next too (SNAIL -> SPONGE -> LIONESS-PANDA).
+    then_action: ChainAction | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 2026-11-28: the request's steps after then_action ("normalize, build LIONESS networks, then run PORCUPINE"), each
+    # offered in turn once the one before it has run, and the settings the request gave those later steps
+    # ("PORCUPINE.max_pathway_size": "200"), applied when their step is planned. Code-owned; omitted while unset.
+    later_actions: list[ChainAction] = Field(default_factory=list, max_length=6, exclude_if=lambda value: not value)
+    chain_settings: dict[str, str] = Field(default_factory=dict, max_length=40, exclude_if=lambda value: not value)
+    # This step's place in the request's steps (1 = the first); with then_action and later_actions the plan panel
+    # shows "Step 2 of 3". Code-owned; omitted while unset.
+    chain_step: int | None = Field(default=None, ge=1, le=12, exclude_if=lambda value: value is None)
     # normalize_expression's method: SNAIL (PySNAIL, the default) or a comparison arm run in R. Omitted while unset.
     normalization_method: Literal["snail", "rle", "tmm", "quantile", "fpkm"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
@@ -214,6 +226,16 @@ class TaskDecision(BaseModel):
     # How that method was chosen (named, read from the request's stated needs, or the default); with several
     # candidates the method stays unset and is asked. Code-owned; omitted while unset.
     normalization_choice: NormalizationChoice | None = Field(default=None, exclude_if=lambda value: value is None)
+    # PCA, t-SNE or UMAP on any numeric table (reduce_dimensions, 2026-11-30): the table, the method, which axis
+    # holds the points and the method's settings, read from the request's words. Omitted from dumps while unset.
+    table_file: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    reduction_method: Literal["pca", "tsne", "umap"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    observations: Literal["auto", "columns", "rows"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    n_components: int | None = Field(default=None, ge=1, le=50, exclude_if=lambda value: value is None)
+    perplexity: float | None = Field(default=None, gt=0, exclude_if=lambda value: value is None)
+    n_neighbors: int | None = Field(default=None, ge=2, exclude_if=lambda value: value is None)
     motif_file: str | None = None
     ppi_file: str | None = None
     mirna_file: str | None = None

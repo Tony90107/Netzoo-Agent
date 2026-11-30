@@ -417,6 +417,7 @@ def test_settings_are_reported_and_carry_no_secret(client):
 
     body = client.get("/v1/settings", headers=_auth()).json()
     assert set(body) == {
+        "switches",
         "models",
         "allowlists",
         "limits",
@@ -431,6 +432,10 @@ def test_settings_are_reported_and_carry_no_secret(client):
     # The key's presence is useful; the key itself must never leave the daemon.
     assert isinstance(body["api_key_present"], bool)
     assert "sk-" not in json.dumps(body)
+    # Repair phase 2: every behaviour switch's value this daemon runs with.
+    from netzoo_agent_core.switches import SWITCHES
+
+    assert set(body["switches"]) == set(SWITCHES) and body["switches"]["NETZOO_LEAN_DECIDER"] == "on"
 
 
 def test_settings_report_what_retention_will_and_will_not_remove(client):

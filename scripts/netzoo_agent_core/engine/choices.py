@@ -85,6 +85,9 @@ def follow_up_task(context: FollowUpContext | None, answer: str) -> str:
     """The follow-up form the reply resolver writes: the previous goal, then the reply."""
     if context is None:
         return answer
+    from ..lean.local_inputs import with_chosen_folder  # R15c: "yes" to an offered folder names it
+
+    answer = with_chosen_folder(context.prompt_question, answer)
     return f"Previous NetZoo goal: {context.prior_user_goal}\nUser follow-up: {answer}"
 
 
@@ -96,16 +99,21 @@ def accepted(action: str) -> ContextualReplyResolution:
     )
 
 
-def execution_continuation(action: str, task: str, requirements: dict | None) -> WorkflowContinuation:
+def execution_continuation(action: str, task: str, requirements: dict | None,
+                           decision: dict | None = None) -> WorkflowContinuation:
     """The /execute turn re-routes the preview's text; carry what the user stated.
 
     A value stated in an earlier turn of the request is not in the preview's
     own text, so without it the re-planned run would fall back to defaults or
-    workspace discovery (plan item 2).
+    workspace discovery (plan item 2). The steps the previewed plan carries after this one (and their settings) come
+    from its decision (2026-11-28), so the run still offers the next step when it finishes.
     """
+    from ..contracts.interaction import CHAIN_FIELDS
+
+    chain = {field: value for field, value in (decision or {}).items() if field in CHAIN_FIELDS and value}
     try:
         return WorkflowContinuation(
-            action=action, task=routing_window(task), parameters=carried_parameters(requirements),
+            action=action, task=routing_window(task), parameters={**carried_parameters(requirements), **chain},
         )
     except ValueError:
         return WorkflowContinuation(action=action, task=routing_window(task))

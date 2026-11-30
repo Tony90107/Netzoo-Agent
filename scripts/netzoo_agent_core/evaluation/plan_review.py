@@ -141,9 +141,13 @@ def evaluate_workflow_plan(
     project_policy: ProjectPolicySnapshot | dict | None = None,
     *,
     requirements: RequestRequirements | dict | None = None,
+    input_confirmation: dict | None = None,
 ) -> PlanEvaluationResult:
-    """Evaluate a structured plan before Executor receives any tool authority; an approval names the plan it read."""
-    result = _evaluate_workflow_plan(plan, user_task, project_policy, requirements=requirements)
+    """Evaluate a structured plan before Executor receives any tool authority; an approval names the plan it read.
+    *input_confirmation*: the engine's record of the user's answer to the files a plan showed (repair phase 3), the
+    ground for "selected" provenance."""
+    result = _evaluate_workflow_plan(plan, user_task, project_policy, requirements=requirements,
+                                     input_confirmation=input_confirmation)
     return result.model_copy(update={"plan_sha256": plan_digest(plan)}) if result.status == "approved" else result
 
 
@@ -153,6 +157,7 @@ def _evaluate_workflow_plan(
     project_policy: ProjectPolicySnapshot | dict | None = None,
     *,
     requirements: RequestRequirements | dict | None = None,
+    input_confirmation: dict | None = None,
 ) -> PlanEvaluationResult:
     if plan.status != "ready":
         return PlanEvaluationResult(
@@ -358,11 +363,13 @@ def _evaluate_workflow_plan(
         provenance_failures.extend(
             _evidence_contract_failures(
                 plan.evidence, user_task,
-                stated=(
-                    {field: requirements.stated_value(field)
-                     for field in dict.fromkeys(item.field for item in requirements.stated)}
-                    if requirements is not None else None
-                ),
+                stated={
+                    **(input_confirmation or {}).get("provided", {}),  # repair phase 3: the confirmed plan's own
+                    **({field: requirements.stated_value(field)
+                        for field in dict.fromkeys(item.field for item in requirements.stated)}
+                       if requirements is not None else {}),
+                } or None,
+                confirmation=input_confirmation,
             )
         )
         provenance_failures.extend(

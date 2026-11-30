@@ -15,7 +15,7 @@ from netzoo_agent_core.interpretation.same_run import same_run_holds  # noqa: E4
 
 
 def test_off_keeps_p2_holding_c34(monkeypatch):
-    monkeypatch.delenv("NETZOO_NAMED_RUN_SENTENCE", raising=False)
+    monkeypatch.setenv("NETZOO_NAMED_RUN_SENTENCE", "off")
     check = retyped(_c34(), C34, _read())[0]
     held = same_run_holds(check, C34)
     assert held is not check and not any(row.delivered_by for row in held.results())

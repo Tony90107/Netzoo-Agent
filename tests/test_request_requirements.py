@@ -39,6 +39,13 @@ from test_routing_evaluation import TASK, hypothesis  # noqa: E402
 from test_workflow_continuation import GOAL, runtime, write_bundle  # noqa: E402,F401
 
 
+@pytest.fixture(autouse=True)
+def _legacy_classify(monkeypatch):
+    """These tests drive the older routing path's classify node; the lean decider (on by default) is not
+    theirs."""
+    monkeypatch.setenv("NETZOO_LEAN_DECIDER", "off")
+
+
 def _text(chars: int) -> str:
     head = "HEAD-" + "h" * (HEAD_CHARS - 5)
     return head + "m" * (chars - HEAD_CHARS - 5) + "-TAIL"
@@ -252,6 +259,20 @@ def test_outputs_stated_in_the_goal_survive_acceptance_and_confirmation(runtime)
         assert result["plan"]["decision"]["lioness_output"] == "outputs/my-lioness.tsv"
     assert results[-1]["plan"]["status"] == "ready"
     assert results[-1]["plan_evaluation"]["status"] == "approved"
+
+
+def test_the_confirmation_turn_carries_the_answer_as_data_and_no_control_words(runtime):  # noqa: F811
+    """Repair phase 3: "yes" to the files is an InputConfirmation beside the words; the message holds no marker."""
+    write_bundle(runtime.root)
+    results = _converse(runtime, GOAL + " output_file=outputs/my-net.tsv", REPLY, "yes")
+
+    last = results[-1]
+    words = [str(message.content) for message in last["messages"] if getattr(message, "type", "") == "human"]
+    assert last["input_confirmation"]["approved"] is True and last["input_confirmation"]["inputs"]
+    assert words[-1].endswith("\nUser follow-up: yes")
+    for marker in ("DATA_CONFIRMATION", "CONFIRMED_INPUT_", "SELECTED_FIELD=", "DEFAULTED_FIELD=", "CHAIN_STEP="):
+        assert marker not in words[-1]
+    assert last["plan"]["status"] == "ready" and last["plan_evaluation"]["status"] == "approved"
 
 
 STUDY_B = (" expression_file=data/study-b/expression.tsv motif_file=data/study-b/prior-puma.tsv"

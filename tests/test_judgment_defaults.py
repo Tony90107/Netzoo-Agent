@@ -169,9 +169,8 @@ def test_every_must_confirm_choice_has_a_trigger_a_question_and_a_source():
 
 def test_the_reader_never_sees_the_logic_table_or_the_choices():
     from netzoo_agent_core.interpretation.menu_reader import menu_text
-    from netzoo_agent_core.interpretation.slim_reader import core_text
     table = load_defaults()
-    texts = menu_text() + core_text()
+    texts = menu_text()
     assert not any(logic[:40] in texts for logic, _source in table.workflow_logic.values())
     assert not any(c.disclose and c.disclose[:40] in texts for c in table.choices.values())
 

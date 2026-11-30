@@ -1501,16 +1501,19 @@ def test_explicit_panda_run_survives_semantic_validation_failure(
         semantic_contract="legacy",
         review_policy="when_needed",
     )
-    task = """Run PANDA using these local files:
-expression_file=/work/tests/fixtures/manual_tests/input_identification/correct_names_invalid_content/expression.tsv
-motif_file=/work/tests/fixtures/manual_tests/input_identification/correct_names_invalid_content/motif.tsv
-ppi_file=/work/tests/fixtures/manual_tests/input_identification/correct_names_invalid_content/ppi.tsv"""
+    # 2026-11-30: the fixture's real path. "/work/tests/..." existed only inside the test container, so the run read
+    # the files there (one more call: the content mapper on the invalid content) and not on a host checkout.
+    fixture = SCRIPTS_DIR.parent / "tests/fixtures/manual_tests/input_identification/correct_names_invalid_content"
+    task = f"""Run PANDA using these local files:
+expression_file={fixture}/expression.tsv
+motif_file={fixture}/motif.tsv
+ppi_file={fixture}/ppi.tsv"""
 
     result = app.invoke({"messages": [HumanMessage(content=task)], "run_id": str(run_id)})
 
     # Log 355: + the study-purpose call (the capability check is answered beside it); core decision phase 2: + the
-    # fact agent's call.
-    assert router.calls == 4
+    # fact agent's call; the files exist, so + the content mapper's call on their invalid content.
+    assert router.calls == 5
     assert result["decision"]["action"] == "run_panda"
     assert result["decision"]["match_basis"] == "workflow_name"
     assert result["decision"]["expression_file"].endswith("/expression.tsv")

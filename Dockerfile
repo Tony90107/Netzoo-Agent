@@ -102,6 +102,12 @@ RUN mkdir -p /opt/PySNAIL \
     && ! grep -q "squeeze=True" /opt/PySNAIL/pysnail/utils.py \
     && micromamba run -n netzoo python -m pip install --no-deps /opt/PySNAIL \
     && micromamba run -n netzoo python -c 'from pysnail import Dataset, qsmooth; print("PySNAIL import OK")'
+# PCA, t-SNE and UMAP (2026-11-30): scikit-learn and umap-learn in their own environment, as SPONGE's, so the netzoo
+# environment (numpy<2, python 3.10) is not re-solved; run_dimension_reduction.py imports only dimred_core from the app.
+RUN micromamba create -y -n netzoo-dimred -c conda-forge \
+      python=3.12 numpy pandas=2.3.3 scikit-learn=1.7.2 umap-learn=0.5.7 matplotlib-base=3.10 \
+    && micromamba clean -a -y \
+    && /opt/conda/envs/netzoo-dimred/bin/python -c 'import sklearn, umap, matplotlib; print("dimred OK", sklearn.__version__, umap.__version__)'
 COPY docker/run-panda /usr/local/bin/run-panda
 COPY docker/run-panda-precomputed /usr/local/bin/run-panda-precomputed
 COPY docker/run-puma /usr/local/bin/run-puma
@@ -115,12 +121,13 @@ COPY docker/run-scorpion /usr/local/bin/run-scorpion
 COPY docker/run-sponge /usr/local/bin/run-sponge
 COPY docker/run-pysnail /usr/local/bin/run-pysnail
 COPY docker/run-normalize-r /usr/local/bin/run-normalize-r
+COPY docker/run-dimred /usr/local/bin/run-dimred
 COPY scripts/netzoo_table_io.py /opt/netzoo-harness/netzoo_table_io.py
 COPY scripts /opt/netzoo-app/scripts
 COPY docker/add-puma-lioness-header /usr/local/bin/add-puma-lioness-header
 COPY docker/web-url /usr/local/bin/web-url
 COPY --from=web-ui /ui/dist /opt/netzoo-web
-RUN chmod +x /usr/local/bin/run-panda /usr/local/bin/run-panda-precomputed /usr/local/bin/run-puma /usr/local/bin/run-puma-precomputed /usr/local/bin/run-lioness /usr/local/bin/run-condor /usr/local/bin/run-cobra /usr/local/bin/run-sambar /usr/local/bin/run-porcupine /usr/local/bin/run-scorpion /usr/local/bin/run-sponge /usr/local/bin/run-pysnail /usr/local/bin/run-normalize-r /usr/local/bin/add-puma-lioness-header /usr/local/bin/web-url \
+RUN chmod +x /usr/local/bin/run-panda /usr/local/bin/run-panda-precomputed /usr/local/bin/run-puma /usr/local/bin/run-puma-precomputed /usr/local/bin/run-lioness /usr/local/bin/run-condor /usr/local/bin/run-cobra /usr/local/bin/run-sambar /usr/local/bin/run-porcupine /usr/local/bin/run-scorpion /usr/local/bin/run-sponge /usr/local/bin/run-pysnail /usr/local/bin/run-normalize-r /usr/local/bin/run-dimred /usr/local/bin/add-puma-lioness-header /usr/local/bin/web-url \
     && mkdir -p /work /data /outputs \
     && chown -R $MAMBA_USER:$MAMBA_USER /work /data /outputs /opt/netZooPy /opt/netzoo-harness
 

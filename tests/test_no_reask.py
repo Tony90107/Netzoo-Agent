@@ -47,7 +47,7 @@ def events(monkeypatch):
 
 def test_modes(events, monkeypatch):
     facts = FactCheck(status="checked", accepted=[AGAIN])
-    monkeypatch.delenv("NETZOO_NO_REASK", raising=False)
+    monkeypatch.setenv("NETZOO_NO_REASK", "off")
     assert call._without_answered(None, {"task_state": _state()}, facts) is facts and events == []
     monkeypatch.setenv("NETZOO_NO_REASK", "shadow")
     assert call._without_answered(None, {"task_state": _state()}, facts) is facts and events[-1][0] == "core.no_reask"
