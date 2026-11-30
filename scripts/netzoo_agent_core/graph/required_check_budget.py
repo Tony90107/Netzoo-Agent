@@ -81,7 +81,9 @@ def required_fact_check_reserve(context, user_task: str, decision, proposal=None
     # The routing caller supplies its selected fact LLM. Older direct callers
     # can still reserve conservatively from config without importing call nodes.
     own = os.environ.get("OPENROUTER_CAPABILITY_MODEL")
-    if (fact_llm is None and os.environ.get("NETZOO_FACT_MODEL", "router") == "check"
+    from ..switches import value
+
+    if (fact_llm is None and value("NETZOO_FACT_MODEL") == "check"
             and own and own != getattr(context, "semantic_model_name", None)):
         output_reserve = capability_max_tokens(own)
     return _estimated_tokens(text) + output_reserve

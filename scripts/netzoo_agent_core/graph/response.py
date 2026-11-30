@@ -24,7 +24,6 @@ from ..evaluation import (
 )
 from ..evaluation.rendering import render_authority_search_response, render_retrieval_failure_response
 from ..interpretation import _is_fatal_exception
-from ..interpretation.contract_veto import with_veto_notes
 from ..interpretation.concept_answers import (
     render_capability_gap,
     render_outcome_clarification,
@@ -92,7 +91,7 @@ def respond(context: _GraphContext, state: AgentState) -> dict:
     from ..interpretation.lean_view import with_lean_notes  # lean decider: a DO's plan details
 
     result = with_lean_notes(result, state, _reply)
-    return record_core_view(context, state, with_veto_notes(result, state, _reply))  # core view
+    return record_core_view(context, state, result)  # core view
 
 
 def _respond(context: _GraphContext, state: AgentState) -> dict:

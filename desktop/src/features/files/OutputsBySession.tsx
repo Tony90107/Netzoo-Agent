@@ -14,6 +14,7 @@ import { DaemonConfig } from "../../transport/daemon";
 import { OutputsIndex, SessionOutputFile, SessionOutputs, formatBytes, listSessionOutputs } from "../../transport/files";
 import { clockLabel, fullTime, relativeTime } from "../timeline/time";
 import { useTimeZone } from "../timeline/timeZone";
+import { OpenExternally } from "./OpenExternally";
 import { AutoTagChips, UserTagChips, allTags } from "./OutputTags";
 
 function label(entry: SessionOutputs): string {
@@ -111,7 +112,7 @@ export function OutputsBySession({
         <ul className="fl ob__list" aria-label={`Outputs tagged ${tagFilter}`}>
           {matches.length === 0 ? <li className="fl__empty">No output has this tag.</li> : null}
           {matches.map(({ entry, file }) => (
-            <li key={file.path} className="ob__item">
+            <li key={file.path} className="ob__item ob__line">
               <button type="button" className="fl__row ob__row" title={file.path} onClick={() => onOpenFile(file.path)}>
                 <span className="fl__icon">·</span>
                 <span className="ob__main">
@@ -122,6 +123,7 @@ export function OutputsBySession({
                 <span className="ob__meta">{relativeTime(file.modified_at)}</span>
                 <span className="fl__size">{formatBytes(file.size_bytes)}</span>
               </button>
+              <OpenExternally path={file.path} compact />
             </li>
           ))}
         </ul>
@@ -162,6 +164,7 @@ export function OutputsBySession({
                 <span className="ob__meta">{[entry.workflow, when].filter(Boolean).join(" · ")}</span>
                 <span className="fl__size">{formatBytes(single ? single.size_bytes : size)}</span>
               </button>
+              {single ? <OpenExternally path={single.path} compact /> : null}
               {report && onOpenReport ? (
                 <button type="button" className="ob__report" onClick={() => onOpenReport(report.path)}
                   title={`Read the run report (${report.name})`}>
@@ -178,7 +181,7 @@ export function OutputsBySession({
               {open ? (
                 <ul className="ob__files">
                   {beside.map((file) => (
-                    <li key={file.path}>
+                    <li key={file.path} className="ob__line">
                       <button type="button" className="fl__row ob__file" title={file.path} onClick={() => openFile(file)}>
                         <span className="fl__icon">·</span>
                         <span className="fl__name">{name(file)}</span>
@@ -186,6 +189,7 @@ export function OutputsBySession({
                         {chips(file)}
                         <span className="fl__size">{formatBytes(file.size_bytes)}</span>
                       </button>
+                      <OpenExternally path={file.path} compact />
                     </li>
                   ))}
                   {onOpenSession && entry.saved ? (

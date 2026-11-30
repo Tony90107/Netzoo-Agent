@@ -53,7 +53,6 @@ from ..cli.clarification import (
     clarification_continuation,
     clarification_prompt,
     custom_clarification_prompt,
-    input_confirmation_continuation,
     input_confirmation_prompt,
     parse_clarification_assignments,
     preference_confirmation_prompt,
@@ -62,12 +61,13 @@ from ..cli.clarification import (
 )
 from ..cli.follow_up import (
     build_follow_up_context, build_next_turn_prompt, build_workflow_continuation, with_prior_inputs,
-    follow_up_returns_to_main,
-    initial_next_turn_prompt,
+    follow_up_returns_to_main, initial_next_turn_prompt,
     render_next_turn_prompt,
     resolve_next_turn_input,
 )
 from ..cli.slash_commands import handle_slash_command, render_mode_prompt
+from .confirmations import confirm_inputs
+from .user_text import user_words
 from .recheck import _is_question, _wizard_answer, recheck_task
 from .choices import (
     accepted,
@@ -172,7 +172,7 @@ class ConversationMachine:
             if state.execution_confirmation_task is not None:
                 return self._remember(self._execution_confirmation_prompt())
             if state.queued_task is not None:
-                task = state.queued_task.strip()
+                task = user_words(state.queued_task)
                 state.queued_task = None
                 if state.follow_up_context is not None and state.next_prompt.kind != "initial":
                     self._submit_main_text(task)  # a resumed session's message answers its last turn
@@ -269,7 +269,7 @@ class ConversationMachine:
         prompt = self._awaiting
         if prompt is None:
             raise RuntimeError("submit() called without a pending prompt")
-        answer = raw_answer.strip()
+        answer = user_words(raw_answer)  # repair 1.3: typed control words are never the system's
         if prompt.kind == "execution_confirmation":
             return self._submit_execution_confirmation(answer)
         if prompt.kind == "input_confirmation":
@@ -303,7 +303,7 @@ class ConversationMachine:
             action = state.preview.plan.decision["action"]
             if action in RUN_ACTIONS:
                 state.pending_continuation = execution_continuation(
-                    action, task, state.preview.requirements,
+                    action, task, state.preview.requirements, state.preview.plan.decision,
                 )
         return self._accept_task(task)
 
@@ -326,7 +326,7 @@ class ConversationMachine:
             return []
         if not state.input_confirmation_correction:
             if answer.casefold() in {"y", "yes"}:
-                task = input_confirmation_continuation(plan, answer, approved=True)
+                task = confirm_inputs(state, plan, answer, approved=True)
             elif answer.casefold() in {"n", "no", ""}:
                 state.input_confirmation_correction = True
                 return [
@@ -337,7 +337,7 @@ class ConversationMachine:
                 ]
             else:
                 try:
-                    task = input_confirmation_continuation(plan, answer, approved=False)
+                    task = confirm_inputs(state, plan, answer, approved=False)
                 except ClarificationInputError as error:
                     state.input_confirmation_correction = True
                     return [
@@ -349,7 +349,7 @@ class ConversationMachine:
             state.input_confirmation_correction = False
         else:
             try:
-                task = input_confirmation_continuation(plan, answer, approved=False)
+                task = confirm_inputs(state, plan, answer, approved=False)
             except ClarificationInputError as error:
                 return [
                     Event(
@@ -448,7 +448,7 @@ class ConversationMachine:
             return self._recheck(answer, plan.decision["action"])  # M2 (a24b K02): a sentence is not a path
         try:
             if preflight_correction:
-                task = input_confirmation_continuation(plan, answer, approved=False)
+                task = confirm_inputs(state, plan, answer, approved=False)
             elif choosing_complete_bundle:
                 if answer.casefold() == "custom":
                     state.custom_input_selection = True
@@ -608,7 +608,7 @@ class ConversationMachine:
             # Harness repair P3: a short reply answering the open question ("yes", "200") is that answer, not vague.
             return self._accept_task(follow_up_task(state.follow_up_context, answer))
         if resolution.kind == "needs_detail":  # P3 (a): with questions open, a round (restated, then exhausted)
-            retry_question = unanswered_round(state, self.runtime.recorder) or _ui_text(
+            retry_question = unanswered_round(state, self.runtime.recorder, reply_result) or _ui_text(
                 "Please enter a concrete follow-up question, provide the "
                 "requested input path, or describe another NetZoo goal."
             )
@@ -715,6 +715,7 @@ class ConversationMachine:
         execute_once = state.pending_execute_once
         workflow_continuation = state.pending_continuation
         method_comparison = state.pending_comparison
+        confirmation = state.pending_confirmation  # repair phase 3: the input confirmation, beside the words
         state.clear_pending_turn()
 
         if state.run_id is None:
@@ -744,14 +745,9 @@ class ConversationMachine:
                 "messages": [*state.conversation, HumanMessage(content=task)],
                 "session_id": state.session_id,
                 "run_id": state.run_id,
-                "workflow_continuation": (
-                    workflow_continuation.model_dump()
-                    if workflow_continuation
-                    else None
-                ),
-                "method_comparison": (
-                    method_comparison.model_dump() if method_comparison else None
-                ),
+                "workflow_continuation": workflow_continuation.model_dump() if workflow_continuation else None,
+                "method_comparison": method_comparison.model_dump() if method_comparison else None,
+                "input_confirmation": confirmation.model_dump() if confirmation else None,
                 # Harness repair P3: answered waits are settled; a third round of clarification is not asked.
                 "task_state": state.task_state.model_dump(mode="json") if state.task_state else None,
                 # Harness repair P4: the confirmed preview's input files; a changed one does not run.

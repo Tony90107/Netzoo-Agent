@@ -183,7 +183,9 @@ def test_porcupine_plans_with_explicit_role_paths_and_has_a_dry_run_preview():
 
 def test_missing_input_never_becomes_ready():
     plan = agent.build_workflow_plan(decision(pathway_file=None), f"Run PORCUPINE with sample_network_file={NETWORK}")
-    assert plan.status == "needs_input"
+    # 2026-11-28: output_dir now defaults for PORCUPINE, so a GMT the agent found beside the network (test mode) leaves
+    # the plan waiting for the user's confirmation; either way an unstated input never makes it ready.
+    assert plan.status in {"needs_input", "needs_confirmation"}
 
 
 def test_demo_bundle_is_the_toy_network_and_gmt():

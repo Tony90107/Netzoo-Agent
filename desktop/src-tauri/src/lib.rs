@@ -107,6 +107,81 @@ fn open_external_url(url: String) -> Result<(), String> {
         })
 }
 
+/// The file a project-relative output path names, only when it lies inside the
+/// project's `outputs/` folder (after symlinks are followed).
+fn resolve_output(root: &std::path::Path, path: &str) -> Result<std::path::PathBuf, String> {
+    let relative = std::path::Path::new(path);
+    if path.is_empty() || relative.is_absolute() || path.chars().any(char::is_control) {
+        return Err("Only files in the outputs folder can be opened.".into());
+    }
+    let outputs = root
+        .join("outputs")
+        .canonicalize()
+        .map_err(|_| "The outputs folder could not be found.".to_string())?;
+    let target = root
+        .join(relative)
+        .canonicalize()
+        .map_err(|_| format!("This file no longer exists: {path}"))?;
+    if !target.starts_with(&outputs) || !target.is_file() {
+        return Err("Only files in the outputs folder can be opened.".into());
+    }
+    Ok(target)
+}
+
+/// Open a result file in the app the system uses for its type (Excel or
+/// Numbers for .csv/.tsv, a text editor for .txt), or show it in Finder.
+/// The in-window preview is capped and small; a real table reads better in a
+/// spreadsheet. Paths arrive project-relative, like every path on the wire.
+#[tauri::command]
+fn open_output_file(daemon: State<'_, Daemon>, path: String, reveal: bool) -> Result<(), String> {
+    let root = match daemon
+        .root
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+    {
+        Some(root) => root,
+        None => docker::project_root().map_err(|fault| format!("{} {}", fault.message, fault.remedy))?,
+    };
+    let target = resolve_output(&root, &path)?;
+    #[cfg(target_os = "macos")]
+    let result = {
+        let mut command = std::process::Command::new("/usr/bin/open");
+        if reveal {
+            command.arg("-R");
+        }
+        command.arg(&target).status().map(|status| status.success())
+    };
+    #[cfg(target_os = "linux")]
+    let result = std::process::Command::new("xdg-open")
+        .arg(if reveal { target.parent().unwrap_or(&target) } else { &target })
+        .status()
+        .map(|status| status.success());
+    #[cfg(target_os = "windows")]
+    let result = if reveal {
+        // explorer.exe exits with 1 even when it opened the window.
+        std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{}", target.display()))
+            .status()
+            .map(|_| true)
+    } else {
+        std::process::Command::new("rundll32.exe")
+            .arg("url.dll,FileProtocolHandler")
+            .arg(&target)
+            .status()
+            .map(|status| status.success())
+    };
+    result.map_err(|error| error.to_string()).and_then(|opened| {
+        if opened {
+            Ok(())
+        } else if reveal {
+            Err("The file could not be shown in Finder.".into())
+        } else {
+            Err("No app on this computer opens this kind of file. Use Show in Finder, then Open With.".into())
+        }
+    })
+}
+
 #[tauri::command]
 fn export_run_log(contents: String, format: String) -> Result<String, String> {
     use std::io::Write;
@@ -181,6 +256,36 @@ mod tests {
     }
 
     #[test]
+    fn output_files_must_lie_inside_outputs() {
+        let root = std::env::temp_dir().join(format!("netzoo-open-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(root.join("outputs/run")).unwrap();
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::write(root.join("outputs/run/table.tsv"), "a\tb\n").unwrap();
+        std::fs::write(root.join("data/secret.tsv"), "x\n").unwrap();
+        assert_eq!(
+            resolve_output(&root, "outputs/run/table.tsv").unwrap(),
+            root.join("outputs/run/table.tsv").canonicalize().unwrap()
+        );
+        for path in [
+            "",
+            "data/secret.tsv",
+            "outputs/../data/secret.tsv",
+            "outputs/run",
+            "outputs/run/missing.tsv",
+            "/etc/passwd",
+            "outputs/run/table.tsv\n",
+        ] {
+            assert!(resolve_output(&root, path).is_err(), "{path:?} should be refused");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("data/secret.tsv"), root.join("outputs/link.tsv")).unwrap();
+            assert!(resolve_output(&root, "outputs/link.tsv").is_err());
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn log_exports_reject_other_formats_and_oversized_content() {
         assert!(export_run_log("test".into(), "sh".into()).is_err());
         assert!(export_run_log("x".repeat(20_000_001), "txt".into()).is_err());
@@ -201,6 +306,7 @@ pub fn run() {
             stop_daemon,
             check_environment,
             open_external_url,
+            open_output_file,
             export_run_log
         ])
         .setup(|app| {

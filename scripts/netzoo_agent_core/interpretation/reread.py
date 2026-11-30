@@ -21,7 +21,6 @@ Now it is given only the words no quote covers, counted in any script, and every
 
 from __future__ import annotations
 
-import os
 import re
 from functools import lru_cache
 
@@ -170,7 +169,9 @@ def _overlaps(task: str, quote: str, others) -> bool:
 def tails_mode() -> str:
     """NETZOO_REREAD_TAILS=on: drop re-read tail asks that match nothing (reread-tail-fragments-2026-10-31); off by
     default."""
-    return "on" if os.environ.get("NETZOO_REREAD_TAILS", "off").strip().lower() == "on" else "off"
+    from ..switches import value
+
+    return value("NETZOO_REREAD_TAILS")
 
 
 def _unmatched_tail(task: str, item, whole, tails, reread) -> bool:

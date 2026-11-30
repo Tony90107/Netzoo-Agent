@@ -11,6 +11,8 @@ as it was.
 
 from __future__ import annotations
 
+from .strict_fallback import structured
+
 import hashlib
 import json
 import os
@@ -45,8 +47,9 @@ _MEMO: dict[str, dict] = {}
 
 
 def jev_settings_mode() -> str:
-    mode = os.environ.get("NETZOO_JEV_SETTINGS", "off").strip().lower()
-    return mode if mode in ("shadow", "on") else "off"
+    from ..switches import value
+
+    return value("NETZOO_JEV_SETTINGS")
 
 
 def _cache_path() -> Path | None:
@@ -127,7 +130,7 @@ def _values(context, state, task: str, names: list[str], usage, budget_warnings)
         return {}, usage, budget_warnings
     started_ns, raw, values, output_text, error = time.monotonic_ns(), None, {}, "", None
     try:
-        adapter = llm.with_structured_output(schema, method="function_calling", include_raw=True, strict=True)
+        adapter = structured(llm, schema)
         payload, raw = semantic_payload(adapter.invoke(messages))
         found = schema.model_validate(payload.model_dump() if hasattr(payload, "model_dump") else payload)
         values = {name: getattr(found.values, name).model_dump() for name in names}
@@ -146,7 +149,9 @@ def _values(context, state, task: str, names: list[str], usage, budget_warnings)
 def apply_jev_settings(context, state, user_task: str, check, usage, budget_warnings):
     """(check, usage, warnings): the closed settings read applied when on, recorded when shadow, skipped when off."""
     mode = jev_settings_mode()
-    retype = os.environ.get("NETZOO_SETTING_RETYPE", "off").strip().lower() == "on"  # class 4, ROUND-C4
+    from ..switches import on
+
+    retype = on("NETZOO_SETTING_RETYPE")  # class 4, ROUND-C4
     if (mode == "off" and not retype) or check is None or check.unconfirmed():
         return check, usage, budget_warnings
     try:

@@ -95,7 +95,8 @@ HISTORICAL_EXPORTS = [
 
 
 def test_default_task_budget_covers_the_full_semantic_repair_route():
-    assert contracts.DEFAULT_TASK_TOKEN_BUDGET == 30_000
+    # 2026-11-28: 30_000 -> 100_000 (a folder offer, its file-role read and the confirmation turn spent 30k; was .env only).
+    assert contracts.DEFAULT_TASK_TOKEN_BUDGET == 100_000
 
 # Updated deliberately on 2026-09-05: input_artifacts now names the closed
 # artifact_type vocabulary and declares that its items are plain strings, after a
@@ -225,12 +226,19 @@ SCHEMA_DIGESTS = {
     # Same day: PORCUPINE min/max_pathway_size are at least 4 (irlba's 3-component PCA needs 4 edges).
     # 2026-11-20 (lean decider): code-owned core.kind gains EXPLAIN and run_verdict.verdict gains contract_rules,
     # both written only by graph/lean_call.py (NETZOO_LEAN_DECIDER=on); every existing decision loads unchanged.
-    "TaskDecision": "77d950864f2c377b993eb7713fdd00c201a265ea39a390a9f29f226c9311d5b2",
-    "RouterDecision": "bef9d4bafb13d9ac1ff69128869e41ab6234866cf28e47623eedfd25abea8a41",
+    # 2026-11-28 (request chain): optional code-owned later_actions, chain_settings and chain_step (the steps a request
+    # carries after then_action, their settings, this step's place), omitted from dumps while unset. Second round: a
+    # chain step may also be a preparation step (build_priors, normalize_expression: SNAIL -> SPONGE -> LIONESS-PANDA).
+    # 2026-11-30 (PCA, t-SNE, UMAP on any table): optional code-owned table_file, reduction_method, observations,
+    # n_components, perplexity and n_neighbors for reduce_dimensions; a chain step may be reduce_dimensions. All omitted
+    # from dumps while unset, so every existing decision loads and dumps unchanged.
+    "TaskDecision": "12ab59c699307ce5611915f068166571d36ffc671510293dfb641e2333e7750d",
+    # 2026-11-30: the action names gain reduce_dimensions (PCA, t-SNE, UMAP).
+    "RouterDecision": "7172d96953fbe9b6f2343d9e93fa5d7a78c5e077f7f8eb74b56be5554c1e7973",
     "RequestedOutcome": "9be3f9457d9e5346db5ab185b4afe128039ca973e9e54dfb31b2748a5e7f567e",
     "OutcomeEvidence": "0b014a1f66f97681cbd4359aa7c00a9e8ed1edaf762b53a9bb70fe40c4662e6f",
     "OutcomeHypothesis": "67a1a3d39863756ea1ef20d3534a86cc82b4d78dd12acd3ad1268c44c14a1bbc",
-    "CapabilityMatch": "977e93ae089153e17a8e24e262891082b87571d17ac69cbab32eb53b20c2cc7f",
+    "CapabilityMatch": "a34b0f5db554a5cd188b8f5aed543de119be4e0b2ce226cd2507943cd0a61049",
     # 2026-11-05: WorkflowPlan.raw_counts (raw-count note before a workflow reads the matrix).
     "WorkflowPlan": "8f4d999af958c4742d05eb1ae4cf7450fdeef366ad6b0336caaa02b4344eec95",
     "InputEvidence": "a02eac4efb7237a0a54188b6648f36300a35b555574554a2fccd0450bd804cda",

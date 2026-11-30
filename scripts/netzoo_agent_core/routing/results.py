@@ -39,6 +39,10 @@ def _expected_artifacts(decision: TaskDecision, action: str) -> list[str]:
         return [decision.output_file] if decision.output_file else []
     if action == "build_priors" and decision.output_dir:
         return [str(Path(decision.output_dir) / name) for name in ("motif_prior.tsv", "ppi_prior.tsv", "manifest.json")]
+    if action == "reduce_dimensions" and decision.output_file:
+        from ..data.dimension_reduction import plot_path, record_path
+
+        return [decision.output_file, str(plot_path(decision.output_file)), str(record_path(decision.output_file))]
     if action == "normalize_expression" and decision.output_file:
         return [decision.output_file, str(normalization_record_path(decision.output_file))]
     if action == "run_giraffe" and decision.output_file:

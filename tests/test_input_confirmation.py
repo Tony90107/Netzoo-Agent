@@ -7,15 +7,15 @@ SCRIPTS_DIR = Path(__file__).parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from netzoo_agent_core import TaskDecision, build_workflow_plan  # noqa: E402
-from netzoo_agent_core.cli.clarification import (  # noqa: E402
-    input_confirmation_continuation,
-)
+from netzoo_agent_core.cli.clarification import input_confirmation  # noqa: E402
 from netzoo_agent_core.cli.follow_up import (  # noqa: E402
     build_next_turn_prompt,
     render_next_turn_prompt,
 )
-from netzoo_agent_core.interpretation import hydrate_router_decision  # noqa: E402
 from workflow_registry import executor_arguments  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).parent))
+from confirmation_helpers import confirmation_turn, replan  # noqa: E402
 
 
 def _panda_decision() -> TaskDecision:
@@ -58,17 +58,13 @@ def test_rejected_input_confirmation_accepts_corrected_role_paths():
     )
     plan = build_workflow_plan(_panda_decision(), task)
 
-    continuation = input_confirmation_continuation(
-        plan,
-        "expression_file=local/expression.tsv motif_file=local/prior.tsv",
-        approved=False,
-    )
-    replanned = build_workflow_plan(_panda_decision(), continuation)
+    replanned = replan(plan, "expression_file=local/expression.tsv motif_file=local/prior.tsv", approved=False,
+                       request=task)
 
-    assert replanned.status == "needs_input"
     assert replanned.decision["expression_file"] == "local/expression.tsv"
     assert replanned.decision["motif_file"] == "local/prior.tsv"
-    assert "ppi_file" in replanned.missing_inputs
+    assert {item.field: item.status for item in replanned.evidence}["expression_file"] == "provided"
+    assert replanned.status != "ready"  # the files are checked again; nothing runs on a correction alone
 
 
 def test_accepted_input_confirmation_preserves_output_and_taxon():
@@ -86,9 +82,7 @@ def test_accepted_input_confirmation_preserves_output_and_taxon():
     )
     plan = build_workflow_plan(decision, task)
 
-    continuation = input_confirmation_continuation(plan, "y", approved=True)
-    hydrated = hydrate_router_decision(_panda_decision(), continuation)
-    replanned = build_workflow_plan(hydrated, continuation)
+    replanned = replan(plan, "y", approved=True, request=task)
 
     assert replanned.decision["taxon"] == "human"
     assert replanned.decision["output_file"] == "outputs/gene_existence_a.tsv"
@@ -146,11 +140,10 @@ def test_normalization_confirmation_keeps_the_method_and_the_next_workflow():
     plan = build_workflow_plan(decision, task)
 
     for answer, approved in (("y", True), ("expression_file=local/counts.tsv", False)):
-        replanned = normalization_decision(input_confirmation_continuation(plan, answer, approved=approved))
-        assert replanned is not None
+        assert TaskDecision.model_validate(input_confirmation(plan, answer, approved=approved).decision) is not None
+        _, _, replanned = confirmation_turn(plan, answer, approved=approved, request=task)
         assert (replanned.normalization_method, replanned.then_action) == ("tmm", "run_panda")
-    corrected = normalization_decision(
-        input_confirmation_continuation(plan, "expression_file=local/counts.tsv", approved=False))
+    _, _, corrected = confirmation_turn(plan, "expression_file=local/counts.tsv", approved=False, request=task)
     assert corrected.expression_file == "local/counts.tsv"
 
 

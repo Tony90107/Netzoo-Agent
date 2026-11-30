@@ -7,7 +7,8 @@ no budget or the call fails, the turn keeps its existing (legacy) asks: `FactChe
 
 from __future__ import annotations
 
-import os
+from .strict_fallback import structured
+
 import time
 from dataclasses import replace
 
@@ -27,7 +28,9 @@ __all__ = ["apply_fact_check", "fact_model", "invoke_fact_agent", "no_reask_mode
 
 def fact_model(context):
     """NETZOO_FACT_MODEL: `check` (the capability check's own model) or `router` (the routing model, default)."""
-    if os.environ.get("NETZOO_FACT_MODEL", "router") == "check":
+    from ..switches import value
+
+    if value("NETZOO_FACT_MODEL") == "check":
         return _check_model(context)
     return getattr(context, "semantic_model_name", None), getattr(context, "study_purpose_llm", None)
 
@@ -37,7 +40,7 @@ def invoke_fact_agent(llm, task: str, actions: list[str], policy):
     messages, input_text = fact_check_input(task, actions, policy)
     raw = payload = None
     try:
-        adapter = llm.with_structured_output(FactProposals, method="function_calling", include_raw=True, strict=True)
+        adapter = structured(llm, FactProposals)
         response = adapter.invoke(messages)
         raw = response.get("raw") if isinstance(response, dict) else None
         payload, raw = semantic_payload(response)
@@ -115,8 +118,9 @@ def apply_fact_check(context, state, user_task: str, result, decision, check):
 
 
 def no_reask_mode() -> str:
-    mode = os.environ.get("NETZOO_NO_REASK", "off").strip().lower()
-    return mode if mode in ("shadow", "on") else "off"
+    from ..switches import value
+
+    return value("NETZOO_NO_REASK")
 
 
 def _without_answered(context, state, facts: FactCheck) -> FactCheck:

@@ -29,7 +29,6 @@ extension is only not offered for data the request did not describe.
 
 from __future__ import annotations
 
-import os
 import re
 
 from workflow_registry import OUTPUT_CAPABILITIES, SELECTION_AXES
@@ -43,7 +42,9 @@ _USER_CHOSEN = ("workflow_name", "confirmed_context")
 
 
 def enabled() -> bool:
-    return os.environ.get("NETZOO_REGULATOR_SCOPE", "off").strip().lower() == "on"
+    from ..switches import on
+
+    return on("NETZOO_REGULATOR_SCOPE")
 
 
 def _same_but_regulators(extension, base) -> bool:

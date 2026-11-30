@@ -105,6 +105,12 @@ def request_input_bindings(
         candidate = (root / token).resolve()
         if candidate.is_dir() and not candidate.is_symlink():
             directories.add(candidate)
+    # An existing folder written without its closing slash ("all three are in data/porcupine-demo-ov (...)") is named
+    # too (2026-11-27); a file's path is not a folder, so only an existing directory counts.
+    for token in re.findall(r"(?<![\w./~-])((?:/|~/)?[\w.~-]+(?:/[\w.~-]+)+)(?![\w/~-]|\.\w)", input_text):
+        candidate = (root / Path(token.rstrip(".")).expanduser()).resolve()  # a sentence's full stop is not the name's
+        if candidate.is_dir() and not candidate.is_symlink():
+            directories.add(candidate)
     directory = next(iter(directories)) if len(directories) == 1 else None
     named, missing = _named_paths(input_text), _missing_directories(input_text, root)
     resolved = set()
@@ -122,10 +128,14 @@ def request_input_bindings(
              "contains these same-folder inputs: " + ", ".join(sorted(sibling_fields)) + ".",),
             named, missing,
         )
-    if directory is not None and same_folder:
+    if directory is not None:
+        # A bare name is resolved against the one named folder when the request says "same folder", or when the file
+        # is there (2026-11-27: "in data/porcupine-demo-ov (motif_prior.tsv, ppi_prior.tsv, ...)" left the names bare,
+        # read against the project root, and the folder's complete set was never found).
         for field, value in values.items():
             path = Path(value)
-            if not path.is_absolute() and path.parent == Path("."):
+            if (not path.is_absolute() and path.parent == Path(".")
+                    and (same_folder or (directory / path).is_file())):
                 selected = directory / path
                 values[field] = (
                     str(selected.relative_to(root.resolve()))

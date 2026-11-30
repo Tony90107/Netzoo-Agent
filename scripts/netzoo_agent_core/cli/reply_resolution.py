@@ -131,6 +131,12 @@ def _answers_clarification(context: FollowUpContext, reply: str) -> bool:
     return bool((reply_terms - ignored) & (question_terms - ignored))
 
 
+_ACCEPT_NEXT = frozenset({
+    "continue", "yes", "y", "ok", "okay", "sure", "go", "go ahead", "next", "proceed", "yes continue", "yes, continue",
+    "ok continue", "continue please", "please continue", "繼續", "好", "好的", "是", "可以", "下一步", "繼續下一步",
+})
+
+
 def _validated_resolution(
     decision: ReplyIntentDecision,
     context: FollowUpContext,
@@ -213,6 +219,17 @@ def _validated_resolution(
     )
 
 
+def reply_max_tokens(model: str) -> int:
+    """The reply resolver's output cap: 2000 for free and reasoning models, 256 otherwise (only used tokens are billed).
+
+    particle-1 reasons before its tool call and the reasoning counts against the cap: 2026-11-27 a bare "yes" took 261
+    output tokens, so under 256 the call was cut off and failed (session e55047e7: three replies, three failed reads)."""
+    from ..graph.lean_call import REASONING_MODELS
+
+    names = [name.strip() for name in (model or "").split(",") if name.strip()]
+    return 2000 if any(name.endswith(":free") or name.split(":")[0] in REASONING_MODELS for name in names) else 256
+
+
 class ContextualReplyResolver:
     """Resolve conversational intent while retaining deterministic tool authority."""
 
@@ -258,6 +275,20 @@ class ContextualReplyResolver:
         current_usage: LLMUsage | dict | None,
         run_id: str | None,
     ) -> ReplyResolutionResult:
+        from ..lean.local_inputs import with_chosen_folder  # R15c: "yes" to an offered folder names it
+
+        reply = with_chosen_folder(context.prompt_question, reply)
+        offered = context.continuation_action is not None or "Reply 'continue' to plan" in context.prompt_question
+        if (context.prompt_kind == "recommended_workflow" and offered  # a preparation step offered next has no
+                and " ".join(reply.casefold().strip(" .!。！").split()) in _ACCEPT_NEXT):  # continuation_action
+            # 2026-11-28 (live e2e): "continue" to "Reply 'continue' to plan LIONESS-PANDA ..." was read by the model as
+            # needing more detail, so the next step of the request never started. A bare yes to the step the agent
+            # itself offered is that step, by code; nothing is re-judged (the R18 lesson).
+            return ReplyResolutionResult(
+                ContextualReplyResolution(kind="accept_workflow", reason="The user accepted the offered next step.",
+                                          selected_action=context.continuation_action),
+                LLMUsage.model_validate(current_usage) if current_usage is not None
+                else LLMUsage(budget_tokens=self.task_token_budget))
         if (
             context.continuation_action is not None
             and context.expected_field is not None
@@ -351,6 +382,7 @@ class ContextualReplyResolver:
 
 __all__ = [
     "ContextualReplyResolver",
+    "reply_max_tokens",
     "ReplyResolutionResult",
     "build_reply_resolution_messages",
 ]

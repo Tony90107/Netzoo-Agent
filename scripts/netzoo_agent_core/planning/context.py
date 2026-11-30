@@ -10,6 +10,7 @@ from workflow_registry import (
     workflow_name as _workflow_name,
 )
 
+from ..contracts.interaction import InputConfirmation
 from ..contracts.requirements import RequestRequirements
 from ..contracts import (
     Episode,
@@ -50,6 +51,8 @@ class _PlanningContext:
     # Values the user stated for request fields, from the turn's requirements
     # (plan item 2), including those carried from the request it continues.
     stated: dict[str, Any] = field(default_factory=dict)
+    # Repair phase 3: the user's answer to the files the last plan showed (contracts.InputConfirmation).
+    confirmation: Any | None = None
 
 
 def _prepare_planning_context(
@@ -60,6 +63,7 @@ def _prepare_planning_context(
     project_policy: ProjectPolicySnapshot | dict | None,
     content_mapper: Any | None = None,
     requirements: RequestRequirements | dict | None = None,
+    input_confirmation: dict | None = None,
 ) -> _PlanningContext | WorkflowPlan:
     decision = raw_decision.model_copy(deep=True)
     profile_model = (
@@ -185,7 +189,9 @@ def _prepare_planning_context(
         if explicit_bonobo_handoff_requested(task)
         else None,
         content_mapper=content_mapper,
-        stated=_stated_values(requirements),
+        # Repair phase 3: what the confirmed plan showed as the user's own values stays theirs (this turn's words win).
+        stated={**(input_confirmation or {}).get("provided", {}), **_stated_values(requirements)},
+        confirmation=(InputConfirmation.model_validate(input_confirmation) if input_confirmation else None),
     )
 
 

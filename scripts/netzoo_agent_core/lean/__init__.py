@@ -34,11 +34,16 @@ R6  (2026-11-20, user: the model must not see the correspondence, or it forces a
     0-1 scale", F005 "needs a regulatory network"), nor do words naming one of the six ("run PANDA" read as OTTER's
     look-alike result: F006, X027). Replayed on every saved reading: 19 stops on gold dont, 0 on do/ask (the first
     version: 22 and 6). The refusal names the user's words, never a reason: the pick is the model's reading.
-R7  Six-package scope: a DO with NORMALIZE-EXPRESSION whose request names a method other than SNAIL is refused.
-R8  (2026-11-21; advisor 2026-11-11) SNAIL takes raw counts: a DO with NORMALIZE-EXPRESSION whose request calls the
+R7  Retired 2026-11-30 (user: all five normalizations must be usable). It refused any method but SNAIL; now the
+    method is the one the request names, else the one its stated needs fit (graph.lean_call), else SNAIL.
+R8  (2026-11-21; advisor 2026-11-11) every normalization here takes raw counts: a DO with NORMALIZE-EXPRESSION whose request calls the
     expression TPM, FPKM, CPM, log values or microarray intensities, and states raw counts nowhere, is refused
     when the request asks for a normalization (`normalization_asked`); when it does not, the model added SNAIL on
     its own and the step is dropped (F085). `non_count_scale`: clauses with a negation count neither way.
+R19 (2026-11-30) DIMENSION-REDUCTION runs one method per plan: a request naming several of PCA, t-SNE and UMAP
+    is asked which runs first.
+R17 (2026-11-27) A follow-up's reading keeps the normalization the answered question's plan had
+    (`carried_normalization`).
 R11 (2026-11-22, scorpion.yaml) A network for each individual cell is refused with a code reason: SCORPION builds
     one network per group of cells, and nothing in scope builds one per cell (L163).
 R9  (2026-11-21, scorpion.yaml) A SCORPION comparison needs two built networks on each side: a DO with SCORPION whose
@@ -66,6 +71,7 @@ input checks from workflows/*.yaml. Nothing here runs anything: the result is a 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -78,23 +84,25 @@ __all__ = ["SIX", "LeanDecision", "apply_rules", "decide", "explain_context", "i
 
 ROOT = Path(__file__).resolve().parents[3]
 SYSTEM_NAME = {"SPONGE": "SPONGE-PRIORS"}
-SIX = ("PANDA", "LIONESS-PANDA", "SCORPION", "PORCUPINE", "SPONGE", "NORMALIZE-EXPRESSION")
-"""The thesis scope (advisor, 2026-11-14), by registry name; SNAIL is NORMALIZE-EXPRESSION with method snail."""
+SIX = ("PANDA", "LIONESS-PANDA", "SCORPION", "PORCUPINE", "SPONGE", "NORMALIZE-EXPRESSION", "DIMENSION-REDUCTION")
+"""The thesis scope (advisor, 2026-11-14), by registry name; SNAIL is NORMALIZE-EXPRESSION, which also runs RLE, TMM,
+quantile and FPKM (2026-11-30, user: all five usable). DIMENSION-REDUCTION (PCA, t-SNE, UMAP on any table) was added
+the same day at the user's request."""
 
 
 def scope() -> str:
     """Which workflows the decider sees: "six" (default, 2026-11-20 user: let it see only the six) or "all" registered
     workflows, from NETZOO_LEAN_SCOPE."""
-    import os
+    from ..switches import value
 
-    return "all" if os.environ.get("NETZOO_LEAN_SCOPE", "").strip().lower() == "all" else "six"
+    return value("NETZOO_LEAN_SCOPE")
 
 
 def result_check() -> bool:
     """R6's blind reading call runs unless NETZOO_LEAN_RESULT_CHECK=off."""
-    import os
+    from ..switches import on
 
-    return os.environ.get("NETZOO_LEAN_RESULT_CHECK", "").strip().lower() not in ("off", "0", "false")
+    return on("NETZOO_LEAN_RESULT_CHECK")
 
 
 @lru_cache(maxsize=1)
@@ -114,8 +122,8 @@ def _six_readers(actions) -> str:
 
 
 def _six_preparation_line(name: str, line: str) -> str:
-    """A preparation step's registry line inside the six-package scope: only the six read its output, and
-    normalization is SNAIL only (the other methods are outside the scope)."""
+    """A preparation step's registry line inside the six-package scope: only the six read its output. Normalization
+    lists all five methods (2026-11-30, user: all five usable), SNAIL the default."""
     from workflow_registry import ACTION_DEFINITIONS
 
     from ..graph.jev_guard_call import _defaults, _workflow_names
@@ -126,10 +134,11 @@ def _six_preparation_line(name: str, line: str) -> str:
         return line.replace(f"inputs that {_workflow_names(PRIOR_CONSUMERS)} read",
                             f"inputs that {_six_readers(PRIOR_CONSUMERS)} read")
     normalize = ACTION_DEFINITIONS["normalize_expression"]
-    return ("- NORMALIZE-EXPRESSION (SNAIL; a preparation step, not a network workflow): normalizes an expression matrix "
-            f"between samples -- {METHOD_OPTION_LINES['snail']}. It writes a normalized expression matrix that "
+    methods = "; ".join(METHOD_OPTION_LINES[method] for method in ("snail", "rle", "tmm", "quantile", "fpkm"))
+    return ("- NORMALIZE-EXPRESSION (SNAIL and four other methods; a preparation step, not a network workflow): "
+            f"normalizes a raw count matrix between samples -- {methods}. It writes a normalized expression matrix that "
             f"{_six_readers(CHAINABLE_ACTIONS)} can then read. Required inputs: {', '.join(normalize.required_inputs)}. "
-            "Controls: normalization_method snail; "
+            "Controls: normalization_method snail (default), rle, tmm, quantile or fpkm (fpkm needs gene_lengths_file); "
             f"{_defaults('normalize_expression', skip=('normalization_method', 'gene_lengths_file'))}.")
 
 
@@ -364,70 +373,35 @@ class LeanDecision:
                 "rules": self.rules, "notes": self.notes}
 
 
-from .request_facts import (  # noqa: E402,F401 - re-exported: the rules below and callers use these names
-    _CJK,
+from .request_facts import (  # noqa: E402 - the readers the rules below use
     _units,
     _found,
     _stated_value,
     _stated,
     _per_sample_version,
     _RE,
-    _CLAUSE,
-    _NEGATION,
-    _NON_COUNT,
-    _RAW_COUNTS,
-    _OTHER_DATA,
-    _clauses,
     non_count_scale,
-    _ASK_NORMALIZE,
-    _DONE,
     normalization_asked,
-    _ARTIFACT_WORDS,
-    _ACCEPTED_WORDS,
-    _HAS,
-    _WANTS,
     held_incompatible_input,
     _COMPARE,
-    _PER_CELL,
-    _INDIVIDUAL,
-    _SINGLE,
-    _REPLICATED,
-    _NO_REPLICATE,
-    _MANY_INDIVIDUALS,
-    _THREE_PLUS_UNITS,
-    _ONE_PER_SIDE,
     single_source_comparison,
-    _DOUBT,
     stated_doubt,
-    _PRIORS_HELD,
     _BUILD_WORDS,
-    _HOLD,
     priors_on_hand,
-    _LATER,
     doubt_before_run,
-    _PER_CELL_NETWORK,
     per_cell_networks,
-    _PER_SAMPLE,
-    _NAMED_SCORPION,
-    _NAMED_BULK_TOOL,
+    larger_sample_count,
     data_unit_label,
     _data_unit_swap,
-    _EXPRESSION_HELD,
-    _NETWORKS_HELD,
     expression_without_networks,
-    _GONE,
-    _EXPRESSION_WORDS,
     expression_gone,
-    _FEW_CELLS,
-    _NEGATIVE_VALUES,
     scorpion_input_broken,
-    FOLLOW_UP,
     latest_words,
 )
 
 def apply_rules(task: str, raw: dict) -> LeanDecision:
     """The model's handling with the contracts' rules applied (R0-R9 in the module docstring)."""
-    from ..prior_request import _NON_HUMAN, sponge_blockers
+    from ..prior_request import _HUMAN_WORDS, _NON_HUMAN, sponge_blockers
     from ..workflow_conditions import conditions_for
 
     steps = list(dict.fromkeys(SYSTEM_NAME.get(name, name) for name in raw.get("steps") or []))
@@ -493,6 +467,13 @@ def apply_rules(task: str, raw: dict) -> LeanDecision:
                                         "samples do you have?")
                     rules.append(f"R2: {name} minimum {limits.min_samples}, count {count} doubted by the user")
                     break
+                if other := larger_sample_count(task, limits.min_samples):  # 2026-11-30, repair 1.2: counter-evidence
+                    kind = "ASK"  # "five patients ... three biopsies each, 15 samples in all": which number is it?
+                    question = reply = (f'{name} needs at least {limits.min_samples} samples. The request says '
+                                        f'"{raw.get("sample_count_quote", "")}" and "{other}": how many samples go '
+                                        f"into {name}?")
+                    rules.append(f"R2: {name} minimum {limits.min_samples}, counts {count} and \"{other}\" both stated")
+                    break
                 kind, question = "DECLINE", ""
                 reply = f"{name} needs at least {limits.min_samples} samples; the request has {count}."
                 rules.append(f"R2: {name} minimum {limits.min_samples} samples, request states {count}")
@@ -506,7 +487,13 @@ def apply_rules(task: str, raw: dict) -> LeanDecision:
             rules.append("R3: SPONGE not asked for and the request has its own priors, so the step was dropped")
     if kind == "DO" and "SPONGE-PRIORS" in steps:  # R3
         blockers = sponge_blockers(task)  # an unstated organism is asked about, priors-only too (2026-11-23)
-        if (non_human := _NON_HUMAN.search(task)):
+        human, organism_question = _HUMAN_WORDS.search(task), ""
+        if (non_human := _NON_HUMAN.search(task)) and human:  # 2026-11-30, repair 1.2: both named ("a human cohort;
+            # a mouse pilot was done earlier"): the organism is asked, never refused on one of the words
+            organism_question = (f'SPONGE builds human priors only. The request names "{human.group(0)}" and '
+                                 f'"{non_human.group(0)}": which organism are the samples for these priors from?')
+            non_human = None
+        if non_human:
             blockers.append(f"SPONGE builds human priors only (hg38, hg19 or T2T-CHM13); the request names "
                             f"{non_human.group(0)}")
         stops = [b for b in blockers if "say which one" not in b and "say whether they are human" not in b]
@@ -524,6 +511,9 @@ def apply_rules(task: str, raw: dict) -> LeanDecision:
         if stops:
             kind, question, reply = "DECLINE", "", stops[0]
             rules.append("R3: SPONGE limit stated in the request")
+        elif organism_question:
+            kind, question, reply = "ASK", organism_question, organism_question
+            rules.append("R3: both a human and a non-human organism named, so the organism is asked")
         elif blockers:
             kind, question, reply = "ASK", blockers[0], blockers[0]
             rules.append("R3: SPONGE needs an answer first")
@@ -557,25 +547,27 @@ def apply_rules(task: str, raw: dict) -> LeanDecision:
                 rules.append(f"R5: {item['setting']} not allowed by the contract")
                 break
 
-    if kind == "DO" and scope() == "six" and "NORMALIZE-EXPRESSION" in steps:  # R7
-        from ..normalization_request import METHOD_LABELS, method_named
-
-        method = method_named(task)
-        if method and method != "snail":
-            kind, question = "DECLINE", ""
-            reply = (f"In the six-package scope NetZoo normalizes with SNAIL only; the request names "
-                     f"{METHOD_LABELS[method]}.")
-            rules.append(f"R7: normalization {method} is outside the six-package scope")
-
     if kind == "DO" and "NORMALIZE-EXPRESSION" in steps and (scale := non_count_scale(task)):  # R8
         if normalization_asked(task):
             kind, question = "DECLINE", ""
-            reply = (f"SNAIL normalizes raw read counts only; the request states \"{scale}\" and no raw counts. "
-                     "With the raw count matrix, SNAIL can run.")
+            reply = (f"NetZoo's normalizations (SNAIL, RLE, TMM, quantile, FPKM) take raw read counts only; the "
+                     f"request states \"{scale}\" and no raw counts. With the raw count matrix, they can run.")
             rules.append(f"R8: SNAIL needs raw counts, request states {scale}")
         else:  # the model added SNAIL on its own to expression that is not counts (F085: TPM, log, batch-corrected)
             steps = [name for name in steps if name != "NORMALIZE-EXPRESSION"]
             rules.append(f"R8: SNAIL not asked for and needs raw counts ({scale}), so the step was dropped")
+
+    if kind == "DO" and "DIMENSION-REDUCTION" in steps:  # R19 (2026-11-30): one plan runs one method
+        from ..dimred_request import methods_named
+
+        if len(named := methods_named(task)) > 1:
+            from ..data.dimension_reduction import METHOD_LABELS as DIMRED_LABELS
+
+            kind = "ASK"
+            question = reply = ("One plan runs one method: which should run first -- "
+                                + " or ".join(DIMRED_LABELS[method] for method in named)
+                                + "? The others can follow on the same table.")
+            rules.append(f"R19: several dimension-reduction methods named ({', '.join(named)})")
 
     if kind == "DO" and "SCORPION" in steps and (single := single_source_comparison(task)) and stated_doubt(task):
         kind = "ASK"  # R9 under the user's own doubt (L111 "might be a single donor, but I'm not sure"): asked
@@ -646,7 +638,16 @@ def plan_notes(task: str, steps: list[str], stated: list[dict], raw: dict) -> li
     for name in steps:
         if name == "SPONGE-PRIORS":
             defaults = ACTION_DEFINITIONS["build_priors"].executor_defaults
-            tfs, assembly, (up, down) = requested_tf_names(task), _assembly(task), _window(task)
+            # A chain's typed text carries the options read from the request ("SPONGE-PRIORS.sponge_tf_names=TP53,MYC;",
+            # 2026-11-29): they are the request's; the assignment itself is not words to read TF names from.
+            held = dict(re.findall(r"SPONGE-PRIORS\.([a-z_]+)=([^;\n]+);", task))
+            words = re.sub(r"(?<![\w.-])[A-Z][A-Z-]*\.[a-z_]+=[^;\n]+;", " ", task)
+            tfs = [tf.strip() for tf in held["sponge_tf_names"].split(",")] if "sponge_tf_names" in held else (
+                requested_tf_names(words))
+            assembly = held.get("genome_assembly") or _assembly(words)
+            up, down = _window(words)
+            up = int(held["promoter_upstream"]) if "promoter_upstream" in held else up
+            down = int(held["promoter_downstream"]) if "promoter_downstream" in held else down
             notes.append("SPONGE: human priors; TFs " + (", ".join(tfs) + " (from your request)" if tfs else
                                             "every vertebrate JASPAR CORE motif (default; can take hours)")
                          + f"; genome assembly {assembly + ' (from your request)' if assembly else defaults['genome_assembly'] + ' (default)'}"
@@ -654,15 +655,47 @@ def plan_notes(task: str, steps: list[str], stated: list[dict], raw: dict) -> li
                            f"{down if down is not None else defaults['promoter_downstream']} bp downstream"
                          + (" (from your request)" if up is not None or down is not None else " (default)"))
             continue
+        if name == "DIMENSION-REDUCTION":  # 2026-11-30: what code read from the words, and every default used
+            from ..data.dimension_reduction import METHOD_LABELS as DIMRED_LABELS
+            from ..dimred_request import methods_named, read_settings
+
+            named, read = methods_named(task), read_settings(task)
+            method = named[0] if len(named) == 1 else "pca"
+            parts = [f"{DIMRED_LABELS[method]} " + ("(from your request)" if named else
+                                                   "(default; t-SNE and UMAP are also available)")]
+            shown = {"n_components": 2, "observations": "auto: samples are the shorter axis of the table",
+                     "scale_data": False, "seed": 0}
+            if method == "tsne":
+                shown["perplexity"] = "30, or fewer for a small table"
+            if method == "umap":
+                shown["n_neighbors"] = "15, or fewer for a small table"
+            for field, default in shown.items():
+                parts.append(f"{field} = {read[field]} (from your request)" if field in read else
+                             f"{field} = {default} (default)")
+            notes.append("DIMENSION-REDUCTION: " + "; ".join(parts))
+            continue
         if name == "NORMALIZE-EXPRESSION":
-            method = method_named(task)
-            notes.append(f"Normalization: {method + ' (from your request)' if method else 'SNAIL (default)'}; "
-                         "groups file none and median aggregation unless you give them (defaults)")
+            from ..normalization_request import METHOD_LABELS
+
+            method, chosen = method_named(task), raw.get("normalization") or {}
+            if method:
+                said = f"{METHOD_LABELS[method]} (from your request)"
+            elif chosen.get("method"):  # read from the needs the request states, each quote found in it
+                said = (f"{METHOD_LABELS[chosen['method']]} (fits what your request says: "
+                        + "; ".join(f'"{quote}"' for quote in chosen.get("quotes", [])) + ")")
+            elif chosen.get("candidates"):
+                said = " or ".join(METHOD_LABELS[c] for c in chosen["candidates"]) + " (you choose; both fit "
+                said += "; ".join(f'"{quote}"' for quote in chosen.get("quotes", [])) + ")"
+            else:
+                said = "SNAIL (default; RLE, TMM, quantile and FPKM are also available)"
+            notes.append(f"Normalization: {said}"
+                         + ("; groups file none and median aggregation unless you give them (defaults)"
+                            if (method or chosen.get("method") or "snail") == "snail" else ""))
             continue
         limits = conditions_for(name)
         if limits is None:
             continue
-        used = [f"{key} = {item['value']} (from your request)" for key, item in given.items()
+        used = [f"{key.split('.', 1)[1]} = {item['value']} (from your request)" for key, item in given.items()
                 if key.split(".", 1)[0] == name]
         defaults = [f"{control} = {limit.default} (default)" for control, limit in limits.settings.items()
                     if f"{name}.{control}" not in given and limit.default not in (None, "", [])]
@@ -682,9 +715,9 @@ _MAIN = ("PANDA", "LIONESS-PANDA", "SCORPION", "PORCUPINE", "SPONGE", "NORMALIZE
 
 def explain_scope() -> bool:
     """The scope card in front of EXPLAIN's sources, unless NETZOO_LEAN_EXPLAIN_SCOPE=off."""
-    import os
+    from ..switches import on
 
-    return os.environ.get("NETZOO_LEAN_EXPLAIN_SCOPE", "").strip().lower() not in ("off", "0", "false")
+    return on("NETZOO_LEAN_EXPLAIN_SCOPE")
 
 
 def _scope_card() -> str:
@@ -753,12 +786,32 @@ def _explain(task: str, steps: list[str], client, model: str, max_tokens: int = 
     return response.choices[0].message.content, record[-1]["cost_usd"]
 
 
+def carried_normalization(task: str, steps: list[str], asked_steps) -> list[str]:
+    """R17 (2026-11-27, user): a follow-up's reading may not drop the normalization the answered question's plan had.
+
+    The question showed NORMALIZE-EXPRESSION first ("raw counts ... which pathways vary?"); after "yes" the model read
+    the reply alone, saw the folder's ready networks and planned LIONESS-PANDA on the raw counts, which the planner then
+    offered to run as is or to "Normalize first". The step is put back when the new plan builds networks from expression
+    (PANDA or LIONESS-PANDA first) and the request calls the expression nothing but counts (R8's `non_count_scale`).
+    Preparation that depends on what the user has (SPONGE: priors) is not carried; the reply may settle it."""
+    from .request_facts import non_count_scale
+
+    norm = "NORMALIZE-EXPRESSION"
+    networks = [name for name in steps if name not in prep_steps()]
+    if (norm in steps or norm not in asked_steps or not networks or networks[0] not in ("PANDA", "LIONESS-PANDA")
+            or non_count_scale(task)):
+        return steps
+    return [norm, *steps]
+
+
 def decide(task: str, client, model: str = "openai/gpt-4o-mini", max_tokens: int = 1200, *,
-           usage_extra: bool = True, plan_details: bool = True) -> tuple[LeanDecision, dict, float]:
+           usage_extra: bool = True, plan_details: bool = True,
+           asked_steps: list[str] | tuple[str, ...] = ()) -> tuple[LeanDecision, dict, float]:
     """One model call (temperature 0) and the rules. Returns the decision, the raw form and the calls' cost.
     `max_tokens`: reasoning models spend output tokens before the answer (free models: 6000, as bootstrap gives).
     `usage_extra`: ask for the cost in the usage block (OpenRouter's `usage.include`; other providers may refuse it).
-    `plan_details`: append the plan notes to a DO's reply (the app shows them under its own plan instead)."""
+    `plan_details`: append the plan notes to a DO's reply (the app shows them under its own plan instead).
+    `asked_steps`: the plan of the question this follow-up answers (R17, `carried_normalization`)."""
     from concurrent.futures import ThreadPoolExecutor
 
     calls: list[dict] = []
@@ -778,6 +831,9 @@ def decide(task: str, client, model: str = "openai/gpt-4o-mini", max_tokens: int
         raw["wanted"] = json.loads(read.choices[0].message.content).get("items", [])
     calls += read_calls
     decided = apply_rules(task, raw)
+    if decided.kind == "DO" and (carried := carried_normalization(task, decided.steps, asked_steps)) != decided.steps:
+        decided.steps = carried  # R17
+        decided.rules.append("R17: the plan the answered question showed normalizes first; the reply does not change that")
     if decided.kind == "DO":  # R15 (flag off by default): conditions the contracts need, unstated in the request
         from .required_conditions import check, enabled
 

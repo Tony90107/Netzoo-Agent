@@ -19,7 +19,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from netzoo_agent_core import TaskDecision, build_workflow_plan  # noqa: E402
 from netzoo_agent_core.contracts import ClarificationInputError  # noqa: E402
 from netzoo_agent_core.cli.clarification import (  # noqa: E402
-    input_confirmation_continuation,
+    input_confirmation,
 )
 
 TASK = (
@@ -54,42 +54,34 @@ class TestTheCorrectionPromptAcceptsAnOrganism:
     )
     def test_an_organism_alone_is_a_complete_answer(self, answer, expected):
         """The one correction the error asks for used to be the one refused."""
-        continuation = input_confirmation_continuation(
-            _plan(), answer, approved=False
-        )
+        confirmation = input_confirmation(_plan(), answer, approved=False)
 
-        assert f"taxon={expected};" in continuation
+        assert confirmation.decision["taxon"] == expected and confirmation.inputs == {}
 
     def test_an_answer_naming_neither_is_still_refused(self):
         with pytest.raises(ClarificationInputError) as caught:
-            input_confirmation_continuation(_plan(), "ok thanks", approved=False)
+            input_confirmation(_plan(), "ok thanks", approved=False)
 
         # The refusal has to name both ways out, or it repeats the old trap.
         assert "field=path" in str(caught.value)
         assert "taxon=" in str(caught.value)
 
     def test_a_corrected_path_still_works_without_an_organism(self):
-        continuation = input_confirmation_continuation(
-            _plan(), "expression_file=data/other.tsv", approved=False
-        )
+        confirmation = input_confirmation(_plan(), "expression_file=data/other.tsv", approved=False)
 
-        assert "CORRECTED_INPUT_expression_file=data/other.tsv;" in continuation
+        assert confirmation.inputs == {"expression_file": "data/other.tsv"}
 
     def test_a_path_and_an_organism_can_be_given_together(self):
-        continuation = input_confirmation_continuation(
-            _plan(), "expression_file=data/other.tsv, taxon=human", approved=False
-        )
+        confirmation = input_confirmation(_plan(), "expression_file=data/other.tsv, taxon=human", approved=False)
 
-        assert "CORRECTED_INPUT_expression_file=data/other.tsv;" in continuation
-        assert "taxon=human;" in continuation
+        assert confirmation.inputs == {"expression_file": "data/other.tsv"}
+        assert confirmation.decision["taxon"] == "human"
 
     def test_an_approved_answer_does_not_read_a_taxon_out_of_it(self):
         """Approval confirms the roles found; it is not a place to set controls."""
-        continuation = input_confirmation_continuation(
-            _plan(), "taxon=human", approved=True
-        )
+        confirmation = input_confirmation(_plan(), "taxon=human", approved=True)
 
-        assert "taxon=human;" not in continuation
+        assert confirmation.decision["taxon"] == _plan().decision.get("taxon")
 
 
 def test_the_preflight_message_gives_the_spelling_that_is_parsed():

@@ -38,7 +38,9 @@ DEFAULT_RESPONSE_MAX_TOKENS = 800
 # A valid interpreter + review + intent route can consume about 15_800 tokens
 # when provider usage metadata is unavailable. Its final response can bring the
 # conservative estimate above 25_000, so keep bounded headroom for all four calls.
-DEFAULT_TASK_TOKEN_BUDGET = 30_000
+# 2026-11-28: 100_000. A folder offer, its file-role read (~15k) and the lean call used up 30k before the input
+# confirmation turn, whose routing read was then refused as over budget (app live 2026-11-27; was a .env-only fix).
+DEFAULT_TASK_TOKEN_BUDGET = 100_000
 DEFAULT_LLM_TIMEOUT_SECONDS = 30.0
 DEFAULT_LLM_MAX_RETRIES = 0
 ROUTER_CONTEXT_MAX_CHARS = 6_000
@@ -66,6 +68,7 @@ INPUT_ROLE_FIELDS = {
     "cell_metadata_file",
     "omics_layer_1",
     "omics_layer_2",
+    "table_file",
 }
 OUTPUT_ROLE_FIELDS = {"output_file", "lioness_output", "output_dir"}
 PARAMETER_FIELDS = {
@@ -75,6 +78,7 @@ PARAMETER_FIELDS = {
     "output_format", "bonobo_output_format", "sample_names", "sparsify",
     "bonobo_confidence", "save_pvals", "keep_in_memory", "delta", "log_transformed",
     "centered", "lambda1", "lambda2", "snail_aggregation", "normalization_method",
+    "reduction_method", "observations", "n_components", "perplexity", "n_neighbors",
     "computing", "precision", "lam", "gamma", "iterations", "eta", "bexp",
     "min_pathway_size", "max_pathway_size", "n_permutations", "n_cores", "scale_data",
     "fdr_threshold", "min_effect_size", "seed",

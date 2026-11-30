@@ -50,7 +50,7 @@ def events(monkeypatch):
 
 
 def test_the_guard_is_off_by_default(monkeypatch, events):
-    monkeypatch.delenv("NETZOO_JEV_GUARD", raising=False)
+    monkeypatch.setenv("NETZOO_JEV_GUARD", "off")
     assert jev_guard_call.start_jev(TASK) is None
     core = do()
     assert jev_guard_call.apply_jev_guard(None, {}, None, core, TASK, done(read("ASK"))) is core
@@ -147,7 +147,8 @@ def test_no_key_fails_inside_the_future(monkeypatch):
 
 def test_the_registry_lists_every_workflow():
     text = jev_guard_call.registry_text()
-    assert sum(line.startswith("- ") for line in text.splitlines()) == 17 and "LIONESS-DRAGON" in text
+    # 18 since 2026-11-30: DIMENSION-REDUCTION (PCA, t-SNE, UMAP on any table)
+    assert sum(line.startswith("- ") for line in text.splitlines()) == 18 and "LIONESS-DRAGON" in text
 
 
 def test_the_registry_lists_the_two_preparation_steps():

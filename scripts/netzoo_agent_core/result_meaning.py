@@ -258,6 +258,20 @@ MEANINGS: dict[str, Meaning] = {
         (FileRule(r"\.normalization\.json$", "Normalization record: method, settings and checks", kind="run record"),
          FileRule("role:output_file", "Normalized expression matrix (genes by samples)", kind="expression matrix")),
     ),
+    "reduce_dimensions": Meaning(
+        "Dimension reduction",
+        "PCA, t-SNE or UMAP places each sample of the table as one point, so samples that are alike lie close "
+        "together; the method and its settings are in the record.",
+        "Look for groups of samples and for samples far from the rest; colour by a groups file to compare them "
+        "with known labels.",
+        "t-SNE and UMAP keep neighbourhoods, not distances: gaps between clusters and cluster sizes do not measure "
+        "how different the groups are. PCA axes show only the variance the record lists.",
+        (),
+        (FileRule(r"\.dimred\.json$", "Dimension reduction record: method, settings, dropped features, PCA variance",
+                  kind="run record"),
+         FileRule(r"\.png$", "Scatter plot of the first two components", kind="plot"),
+         FileRule("role:output_file", "Coordinates: one row per sample, one column per component", kind="table")),
+    ),
     "build_priors": Meaning(
         "SPONGE priors",
         "SPONGE builds the motif and PPI priors that PANDA, OTTER and SCORPION read, from JASPAR binding sites in "

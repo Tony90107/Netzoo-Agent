@@ -63,6 +63,13 @@ INSPECT_NOT_ANALYZE = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _legacy_classify(monkeypatch):
+    """These tests drive the older routing path's classify node; the lean decider (on by default) is not
+    theirs."""
+    monkeypatch.setenv("NETZOO_LEAN_DECIDER", "off")
+
+
 def _kinds(task: str) -> list[tuple[str, tuple[str, ...]]]:
     return [(ban.kind, ban.tools) for ban in operation_scope(task).bans]
 

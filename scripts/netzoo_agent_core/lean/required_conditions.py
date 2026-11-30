@@ -27,7 +27,6 @@ labels the cells. The first version asked both at once and read "SCORPION on all
 
 from __future__ import annotations
 
-import os
 
 HAS, LACKS, NONE = "stated_has", "stated_lacks", "not_mentioned"
 THRESHOLD = 0.7
@@ -37,7 +36,9 @@ _INSTR = ("Judge only what the researcher's own words say. Do not assume anythin
 
 
 def enabled() -> bool:
-    return os.environ.get("NETZOO_LEAN_CONDITION_CHECK", "off").strip().lower() in ("on", "1", "true")
+    from ..switches import on
+
+    return on("NETZOO_LEAN_CONDITION_CHECK")
 
 
 def _tri(what: str, has: str, lacks: str, none: str = "The request does not say either way.") -> dict:
@@ -95,7 +96,7 @@ ASK_TEXT = {
     "regulatory": "PORCUPINE reads TF-to-gene regulatory networks, not co-expression networks; which kind are yours?",
     "count": "how many samples you have (the workflow has a minimum)",
     "groups": "how many patients or groups will each get a network (PORCUPINE needs at least 8)",
-    "raw": "SNAIL takes raw counts; are your expression values raw counts?",
+    "raw": "the normalizations (SNAIL, RLE, TMM, quantile, FPKM) take raw counts; are your expression values raw counts?",
     "expression": "whether the matrix is gene expression",
     "group_table": "which table labels each cell's group (for one network per group)",
     "replicates": "how many donors or replicates each side of the comparison has",
@@ -149,8 +150,8 @@ def missing(answers: dict, threshold: float = THRESHOLD) -> list[str]:
     return out
 
 
-def question_text(names: list[str], steps: list[str] = ()) -> str:
-    lines = [f"- {ASK_TEXT[n]}" for n in names]
+def question_text(names: list[str], steps: list[str] = (), overrides: dict[str, str] | None = None) -> str:
+    lines = [f"- {(overrides or {}).get(n) or ASK_TEXT[n]}" for n in names]
     if "SPONGE-PRIORS" in steps and {"motif", "ppi"} & set(names):
         lines.append("- (If you have no priors, SPONGE can build human motif and PPI priors; say so and it will.)")
     return "Before anything runs, please tell me:\n" + "\n".join(lines)
@@ -169,9 +170,29 @@ def check(task: str, raw: dict, decided, *, threshold: float = THRESHOLD, timeou
     except Exception as error:  # Jev down or no key: the decision stands
         return decided, {"model": JEV_MODEL, "error": repr(error)[:200], "cost_usd": 0.0}
     record = {"model": JEV_MODEL, "answers": answers, "cost_usd": float((out.get("usage") or {}).get("cost") or 0)}
-    if gaps := missing(answers, threshold):
+    gaps = missing(answers, threshold)
+    offer, overrides = None, {}
+    if gaps:  # 2026-11-30: the matrix file the request names answers raw counts and the sample count
+        from .local_inputs import named_matrix
+
+        try:
+            gaps, by_file, overrides = named_matrix(task, list(decided.steps), gaps)
+        except Exception as error:  # noqa: BLE001 - an unreadable file never blocks the question
+            by_file = {"error": repr(error)[:200]}
+        if by_file:
+            record["named_file"] = by_file
+    if gaps:  # R15c: a named folder's files answer what they hold; a fitting folder in data/ is offered
+        from .local_inputs import adjust
+
+        try:
+            gaps, local, offer = adjust(task, list(decided.steps), gaps, ASK_TEXT)
+        except Exception as error:  # an unreadable folder never blocks the question
+            local = {"error": repr(error)[:200]}
+        if local:
+            record["local_inputs"] = local
+    if gaps:
         decided.kind = "ASK"
-        decided.question = decided.reply = question_text(gaps, list(decided.steps))
+        decided.question = decided.reply = offer or question_text(gaps, list(decided.steps), overrides)
         decided.notes = []
         decided.rules.append(f"R15: not stated in the request: {', '.join(gaps)}")
     return decided, record

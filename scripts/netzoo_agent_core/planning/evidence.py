@@ -8,6 +8,7 @@ from typing import Any
 from workflow_registry import ACTION_DEFINITIONS
 
 from .context import _PlanningContext
+from .found_inputs import confirmation_inputs, named_in_folder, scorpion_cell_table
 from ..data.bonobo import bonobo_artifact_paths, load_bonobo_inputs
 from ..data.bundles import MULTI_FILE_ACTIONS, discover_bundle_candidates
 from ..data.content_mapping import detect_role_mismatches, infer_input_roles
@@ -180,6 +181,23 @@ def _unbound_named(named_paths, bound) -> list[str]:
             and not any(value.endswith("/" + path) for value in held)]
 
 
+_OTHER_STEP_WORDS = {"pathway_file": ("pathway", "gmt"), "motif_file": ("motif",), "ppi_file": ("ppi",)}
+
+
+def _for_other_step(path: str, input_fields, task: str = "") -> bool:
+    """A named file whose name says it is an input this step does not take belongs to another step of the plan.
+
+    2026-11-27 (SNAIL -> LIONESS-PANDA -> PORCUPINE, "all three are in data/porcupine-demo-ov (motif_prior.tsv,
+    ppi_prior.tsv, hallmark_pathways.gmt)"): SNAIL offered the three as its expression matrix, LIONESS-PANDA bound the
+    GMT as its expression matrix (one named file for the one open role), and the named folder was never searched.
+    So does a file the text labels as an input this step does not take (2026-11-29, `found_inputs`)."""
+    from .found_inputs import labelled_for_other_input
+
+    name = Path(str(path)).name.casefold()
+    roles = {role for role, words in _OTHER_STEP_WORDS.items() if any(word in name for word in words)}
+    return (bool(roles) and not roles & set(input_fields)) or labelled_for_other_input(path, input_fields, task)
+
+
 def _resolved(value: str) -> str:
     try:
         return str(_resolve_user_path(value).resolve())
@@ -292,7 +310,8 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
             else ACTION_DEFINITIONS[action].optional_inputs
         )
         if field_name in _FILE_INPUT_FIELDS
-        and (getattr(decision, field_name, None) or _task_path(task, field_name))
+        and (getattr(decision, field_name, None) or _task_path(task, field_name)
+             or field_name in confirmation_inputs(context)[0])  # an optional file the user confirmed stays
     ]
     input_fields.extend(
         field_name for field_name in optional_file_fields if field_name not in input_fields
@@ -326,20 +345,10 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
         field: value for field, value in selections.values.items()
         if field in selections.explicit_fields
     }
-    confirmed_bindings = {
-        field_name: value
-        for field_name, value in re.findall(
-            r"CONFIRMED_INPUT_([a-z_]+)=([^\s;]+)", task, flags=re.IGNORECASE
-        )
-        if field_name in input_fields
-    }
-    corrected_bindings = {
-        field_name: value
-        for field_name, value in re.findall(
-            r"CORRECTED_INPUT_([a-z_]+)=([^\s;]+)", task, flags=re.IGNORECASE
-        )
-        if field_name in input_fields
-    }
+    # Repair phase 3: the user's answer to the files the last plan showed, as data (contracts.InputConfirmation).
+    confirmed_bindings, corrected_bindings, confirmed_selected, confirmed_defaulted = confirmation_inputs(context)
+    confirmed_bindings = {name: value for name, value in confirmed_bindings.items() if name in input_fields}
+    corrected_bindings = {name: value for name, value in corrected_bindings.items() if name in input_fields}
     labeled_bindings = set(labelled_values)
     protected_bindings = (
         set(natural_bindings)
@@ -361,6 +370,7 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
     ])
     # Only inspect a directory explicitly named by the user. Router-proposed paths
     # are untrusted and must not steer content discovery into an unrelated folder.
+    pending_named = [path for path in pending_named if not _for_other_step(path, input_fields, task)]
     search_root, demo_data = _search_root(task, selections, pending_named)
     # A file named without a role may still be mapped by its contents, for the user to confirm; with
     # `search_root` None the mapper chooses only among the named files, which are the user's own.
@@ -375,9 +385,8 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
                         if search_root is None or _offerable(assignment.path, search_root, demo_data)}
     inferred_input_values: set[str] = set()
     explicit_input_values: dict[str, str] = {}
-    selected_fields = set(
-        re.findall(r"SELECTED_FIELD=([a-z_]+)", task, flags=re.IGNORECASE)
-    )
+    selected_fields = set(re.findall(r"SELECTED_FIELD=([a-z_]+)", task, flags=re.IGNORECASE)) | confirmed_selected
+    defaulted_fields = confirmed_defaulted  # 2026-11-28: the session's default output, not the user's
     carried_discovered_fields = set(
         re.findall(
             r"CARRIED_DISCOVERED_FIELD=([a-z_]+)",
@@ -420,7 +429,8 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
                 and field_name not in corrected_bindings
             ):
                 inferred_input_values.add(field_name)
-        elif routed and (str(routed) in task or _stated(context, field_name, routed)):
+        elif routed and (str(routed) in task or _stated(context, field_name, routed)
+                         or named_in_folder(routed, selections.directory, task)):  # found_inputs (2026-11-29)
             explicit_input_values[field_name] = str(routed)
         elif routed:
             # Router-produced paths are untrusted unless the literal path appears
@@ -436,7 +446,8 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
     # offered for the unbound inputs and the user says which role each plays (2026-11-04: "Run PANDA on
     # /data/counts.tsv" leaves three roles open, so it is asked, never guessed from the filename or the folder).
     # Preflight reports a named file that is not there.
-    named_unbound = _unbound_named(selections.named_paths, [getattr(decision, name) for name in input_fields])
+    named_unbound = [path for path in _unbound_named(selections.named_paths, [getattr(decision, name) for name in input_fields])
+                     if not _for_other_step(path, input_fields, task)]
     unbound_fields = [name for name in input_fields if not getattr(decision, name, None)]
     if named_unbound and len(named_unbound) == len(unbound_fields) and (
             len(unbound_fields) == 1 or set(unbound_fields) <= {"omics_layer_1", "omics_layer_2"}):
@@ -582,6 +593,44 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
                     autonomous_sources[field_name] = "discovered"
                     autonomous_bundle_ids[field_name] = partial.bundle_id
 
+    if (action == "normalize_expression" and not autonomous_values and nearby is not None
+            and not getattr(decision, "expression_file", None) and not named_unbound
+            and "expression_file" not in explicit_input_values | natural_bindings.keys() | content_bindings.keys()):
+        # 2026-11-27: SNAIL, the first step of SNAIL -> LIONESS-PANDA -> PORCUPINE, found its matrix by file name only
+        # ("expression"/"expr"), so data/porcupine-demo-ov/tcga_ov_40_raw_counts.tsv was never offered while the next
+        # step's content check found the same folder. The matrix of a complete PANDA bundle whose genes validate
+        # against its priors is offered here too; several such folders are a choice, never a pick.
+        matrices = list(dict.fromkeys(
+            item.values["expression_file"] for item in discover_bundle_candidates("run_panda", nearby, {})
+            if not item.missing_fields and all(_offerable(value, nearby, demo_data) for value in item.values.values())))
+        alone = False
+        if not matrices and selections.directory is not None:
+            # 2026-11-28: a named folder holding only the counts: its one raw-count matrix, found by content.
+            from ..data.matrices import folder_matrices
+            from ..presentation import _display_path
+
+            matrices = [_display_path(path) for path in folder_matrices(Path(selections.directory), raw_counts=True)]
+            alone = True
+        if len(matrices) == 1:
+            decision.expression_file = matrices[0]
+            autonomous_values["expression_file"] = matrices[0]
+            autonomous_reasons["expression_file"] = (
+                f"The one raw-count matrix in the folder you named ({matrices[0]}), recognised by its contents."
+                if alone else
+                f"The expression matrix of the one complete input set found ({matrices[0]}): its genes match the "
+                "motif and PPI priors in the same folder.")
+            autonomous_sources["expression_file"] = "discovered"
+            autonomous_bundle_ids["expression_file"] = f"directory:{Path(matrices[0]).parent}"
+        elif matrices:
+            bundle_choices_by_field = {"expression_file": matrices}
+
+
+    if found_table := scorpion_cell_table(decision):  # networks per group need the cell table (2026-11-29)
+        decision.cell_metadata_file, autonomous_reasons["cell_metadata_file"] = found_table
+        autonomous_values["cell_metadata_file"] = decision.cell_metadata_file
+        autonomous_sources["cell_metadata_file"] = "discovered"
+        input_fields += [] if "cell_metadata_file" in input_fields else ["cell_metadata_file"]
+
     # A confirmed preference wins; otherwise a session owns its own folder
     # (session_outputs), and planning outside a session keeps outputs/demo.
     default_output_dir = str(
@@ -605,6 +654,8 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
             status = (
                 autonomous_sources[field_name]
                 if field_name in autonomous_values
+                else "defaulted"
+                if field_name in OUTPUT_ROLE_FIELDS and field_name in defaulted_fields
                 else "selected"
                 if field_name in selected_fields
                 else "discovered"
@@ -631,6 +682,10 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
                                 "Role inferred from the filename and awaiting content "
                                 "compatibility confirmation."
                                 if field_name in inferred_input_values
+                                else "The project's default output location for this session."
+                                if status == "defaulted"
+                                else "Found by the agent; you confirmed it."
+                                if status == "selected" and field_name in confirmed_bindings
                                 else "Explicitly provided by the user or the intent parser."
                             )
                         )
@@ -641,13 +696,13 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
             continue
 
         if field_name in {"output_file", "lioness_output"}:
-            seed = decision.expression_file or "expression.tsv"
+            seed = decision.expression_file or decision.table_file or "expression.tsv"
             # Name the file after the method that writes it: a DRAGON or GIRAFFE
             # result used to default to `panda.tsv`.
             mode = next((name for name in ("puma", "panda", "dragon", "otter", "giraffe")
                          if name in action), "coexpression" if "lioness" in action else "panda")
-            if action == "normalize_expression":  # a normalized matrix, named after its method, not "-panda"
-                mode = getattr(decision, "normalization_method", None) or "normalized"
+            if action in ("normalize_expression", "reduce_dimensions"):  # named after its method, not "-panda"
+                mode = decision.normalization_method or "normalized" if action == "normalize_expression" else decision.reduction_method or "pca"
             if "lioness" in action:
                 aggregate, sample_specific = _default_lioness_outputs(mode, seed, default_output_dir)
                 value = aggregate if field_name == "output_file" else sample_specific
@@ -664,7 +719,8 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
             )
             continue
         if field_name == "output_dir" and action in {"run_condor", "run_cobra", "run_sambar", "run_bonobo",
-                                                     "run_scorpion", "build_priors"}:
+                                                     "run_scorpion", "build_priors", "run_porcupine"}:
+            # run_porcupine added 2026-11-28: a request's last step stopped to ask for a folder no other step asks for.
             value = f"{default_output_dir}/sponge_priors" if action == "build_priors" else default_output_dir
             decision.output_dir = value
             evidence.append(

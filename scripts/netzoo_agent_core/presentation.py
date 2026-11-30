@@ -821,11 +821,12 @@ def _display_path(path: Path) -> str:
 
 def _is_demo_request(task: str) -> bool:
     # M2 (a24b P19): "endometrial" held "trial" and filled a real run with toy data; English words need word
-    # boundaries, and "trial" alone also names clinical trials.
+    # boundaries, and "trial" alone also names clinical trials. A word inside a path or file name is not the request's
+    # word (2026-11-27: "data/porcupine-demo-ov" read as a demo request, and toy data replaced the named folder).
     return bool(
         re.search(
             r"(試跑|試試看|試一下|測一下|跑\s*一次|run\s*一次|測試|示範"
-            r"|\b(?:demo|toy|test run|trial run|run(?:\s+(?:it|this|the))?\s+once)\b)",
+            r"|(?<![\w/.-])(?:demo|toy|test run|trial run|run(?:\s+(?:it|this|the))?\s+once)(?![\w/-]|\.\w))",
             task,
             flags=re.IGNORECASE,
         )

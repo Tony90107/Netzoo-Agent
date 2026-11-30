@@ -528,7 +528,10 @@ def describe_settings() -> dict:
     from ..provider_config import public_view
 
     provider = public_view()
+    from ..switches import snapshot
+
     return {
+        "switches": snapshot(),
         "models": {
             "response": _model("OPENROUTER_MODEL"),
             "router": _model("OPENROUTER_ROUTER_MODEL"),

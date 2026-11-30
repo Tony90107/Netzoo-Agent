@@ -13,13 +13,8 @@ import argparse
 import os
 from io import TextIOWrapper
 
+from ..switches import on
 from .stdio_guard import protect_stdout
-
-_ON = frozenset({"1", "on", "true", "yes"})
-
-
-def _flag(name: str) -> bool:
-    return os.environ.get(name, "").strip().casefold() in _ON
 
 
 def _seconds(name: str, default: float) -> float:
@@ -58,7 +53,7 @@ def _default_service():
 
     return NetzooService(
         EmbeddedBackend(),
-        execute_enabled=_flag("NETZOO_MCP_EXECUTE"),
+        execute_enabled=on("NETZOO_MCP_EXECUTE"),
         wait_seconds=_seconds("NETZOO_MCP_WAIT_SECONDS", 45.0),
     )
 
@@ -67,6 +62,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="NetZoo agent as a local MCP server.")
     parser.add_argument("--transport", choices=["stdio"], default="stdio")
     parser.parse_args(argv)
+    from ..switches import check_environment
+
+    check_environment()
     return run(_default_service)
 
 

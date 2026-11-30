@@ -28,7 +28,7 @@ def _state(core):
 
 
 def test_off_shows_nothing_and_binds_as_before(monkeypatch):
-    monkeypatch.delenv("NETZOO_ANSWER_BUTTONS", raising=False)
+    monkeypatch.setenv("NETZOO_ANSWER_BUTTONS", "off")
     assert ask_choices(_ask(CONFIRM)) is None
     _state_after, bound, _ = bind_answers(_state(_ask(CONFIRM)), "That's right, no shared tumours.")
     assert bound == []

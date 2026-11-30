@@ -45,10 +45,11 @@ def _limit_holds(workflow: str, limit: str) -> bool:
         stated = [StatedSetting(f"{workflow}.{name}", f"{name} 9", "9")]
         return f"{workflow}.{name}".split(".")[1] in conditions.settings and bool(combination_issues(conditions, stated, 2))
     if limit.startswith("refuses_input:"):  # ROUND-02 D: data the user asks to give the workflow as its input
-        from netzoo_agent_core.contracts.slim_reading import SlimReading, Stated
-        from netzoo_agent_core.interpretation.contract_veto import contract_veto
-        fed = Stated(field="A3", name=limit.split(":", 1)[1], value="has", quote="the file", workflow=workflow)
-        return any(v.kind == "C8" for v in contract_veto(SlimReading(data=[fed]), [workflow]).violations.get(workflow, []))
+        # 2026-11-30: enforced on the live (lean) path by R10; before, only the contract veto (never switched on) acted.
+        from netzoo_agent_core.lean.request_facts import held_incompatible_input
+        said = {"coexpression_matrix": "We have computed the co-expression matrix of our samples.",
+                "mutation_matrix": "We have computed the somatic mutation matrix of our samples."}
+        return bool(held_incompatible_input(said[limit.split(":", 1)[1]], workflow)[0])
     return False
 
 

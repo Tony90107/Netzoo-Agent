@@ -17,11 +17,12 @@ def raw(**fields):
 
 def test_the_tools_are_the_registry_with_contract_checks(monkeypatch):
     names = tool_names()
-    assert set(names) == {"PANDA", "LIONESS-PANDA", "SCORPION", "PORCUPINE", "SPONGE", "NORMALIZE-EXPRESSION"}
+    assert set(names) == {"PANDA", "LIONESS-PANDA", "SCORPION", "PORCUPINE", "SPONGE", "NORMALIZE-EXPRESSION",
+                          "DIMENSION-REDUCTION"}  # 2026-11-30: PCA, t-SNE and UMAP on any table
     assert "Require at least 8 samples." in tools_text() and "Require at least three expression samples" in tools_text()
     assert instructions().endswith(tools_text())
     monkeypatch.setenv("NETZOO_LEAN_SCOPE", "all")  # every registered workflow, as before 2026-11-20
-    assert len(tool_names()) == 17 and "PUMA" in tool_names() and instructions().endswith(tools_text())
+    assert len(tool_names()) == 18 and "PUMA" in tool_names() and instructions().endswith(tools_text())
 
 
 def test_the_form_has_eight_answers():
@@ -187,9 +188,10 @@ def test_six_scope_shows_only_the_six_and_snail(monkeypatch):
     assert scope() == "six" and set(tool_names()) == set(SIX)
     assert prep_steps() == {"SPONGE-PRIORS", "NORMALIZE-EXPRESSION"}
     text = tools_text()
-    for outside in ("PUMA", "OTTER", "GIRAFFE", "BONOBO", "CONDOR", "RLE", "TMM", "FPKM", "preprocessCore"):
+    for outside in ("PUMA", "OTTER", "GIRAFFE", "BONOBO", "CONDOR"):
         assert outside not in text, outside
-    assert "normalization_method snail;" in text and "inputs that LIONESS-PANDA, PANDA, SCORPION read" in text
+    # 2026-11-30 (user: all five normalizations usable): SNAIL's step lists RLE, TMM, quantile and FPKM too
+    assert "normalization_method snail (default), rle, tmm, quantile or fpkm" in text and "inputs that LIONESS-PANDA, PANDA, SCORPION read" in text
     settings = response_format()["json_schema"]["schema"]["properties"]["settings"]["items"]["properties"]
     assert all(name.split(".")[0] in SIX or name == "unregistered" for name in settings["setting"]["enum"])
     assert "SAMBAR.kmin" not in settings["setting"]["enum"] and "PORCUPINE.seed" in settings["setting"]["enum"]
@@ -259,10 +261,11 @@ def test_r6_leaves_given_results_purposes_and_unfound_words_alone():
     assert asked.kind == "EXPLAIN"  # R6 only stops a run
 
 
-def test_r7_normalization_other_than_snail_is_outside_the_six():
+def test_r7_retired_every_normalization_method_is_planned():
+    """2026-11-30 (user: all five usable): a named RLE, TMM, quantile or FPKM is planned, no longer refused."""
     task = "Convert my raw rat hippocampus counts to FPKM with the gene-length table and send me the matrix."
     decided = apply_rules(task, raw(steps=["NORMALIZE-EXPRESSION"]))
-    assert decided.kind == "DECLINE" and decided.rules[-1].startswith("R7") and "SNAIL only" in decided.reply
+    assert decided.kind == "DO" and not any(rule.startswith("R7") for rule in decided.rules)
     snail = apply_rules("Normalize my raw counts across samples with SNAIL.", raw(steps=["NORMALIZE-EXPRESSION"]))
     assert snail.kind == "DO"
 

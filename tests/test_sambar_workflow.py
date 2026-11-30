@@ -14,7 +14,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 import netzoo_agent as agent  # noqa: E402
 from workflow_registry import ACTION_DEFINITIONS, executor_arguments  # noqa: E402
-from netzoo_agent_core.cli.clarification import input_confirmation_continuation  # noqa: E402
+from confirmation_helpers import replan  # noqa: E402
 from netzoo_agent_core.data.sambar import inspect_sambar_inputs_impl  # noqa: E402
 from netzoo_agent_core.interpretation.registry_guidance import (  # noqa: E402
     preferred_registry_composition_actions,
@@ -169,11 +169,7 @@ def test_inferred_sambar_files_require_confirmation_then_become_ready(tmp_path):
     )
     assert unconfirmed.status == "needs_confirmation"
     assert "Are these the files you want to use? [y/N]" in (unconfirmed.question or "")
-    continuation = input_confirmation_continuation(unconfirmed, "y", approved=True)
-    confirmed = agent.build_workflow_plan(
-        decision(mutation_file=None, exon_size_file=None, cancer_gene_file=None, pathway_file=None),
-        continuation,
-    )
+    confirmed = replan(unconfirmed, "y", approved=True, request=task)
     assert confirmed.status == "ready"
 
 

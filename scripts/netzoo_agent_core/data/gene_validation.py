@@ -469,10 +469,12 @@ class GeneCache:
 
 
 def _online_lookup_enabled() -> bool:
-    mode = os.environ.get(_ONLINE_ENV, "auto").casefold().strip()
-    if mode in {"0", "false", "off", "disabled"}:
+    from ..switches import value
+
+    mode = value(_ONLINE_ENV)
+    if mode == "off":
         return False
-    if mode in {"1", "true", "on", "always"}:
+    if mode == "on":
         return True
     # NCBI Datasets and Ensembl REST are the resolvers that actually decide a
     # verdict, and neither needs a credential. Gating them on a Websearch key

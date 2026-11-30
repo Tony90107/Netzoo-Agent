@@ -60,6 +60,8 @@ def record_event(
     node: str,
     payload: dict,
 ) -> None:
+    if getattr(context, "recorder", None) is None:  # test contexts carry no recorder (as record_core_view)
+        return
     context.recorder.append(state.get("run_id"), event_type, node, payload)
 
 

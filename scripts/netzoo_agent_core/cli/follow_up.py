@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import re
 
 from workflow_registry import (
@@ -27,6 +25,7 @@ from ..contracts import (
     _ui_text,
 )
 from ..contracts.interaction import WorkflowContinuation
+from .chain_steps import next_inputs, next_parameters, produced_input, takes
 from ..data.normalization import METHOD_LABELS
 from ..presentation import _ui_text_with_user_data, user_data_token
 from ..interpretation import INPUT_LABELS
@@ -324,12 +323,18 @@ def build_next_turn_prompt(state: dict) -> NextTurnPrompt:
         return NextTurnPrompt(kind="failed", question=question)
 
     if any(item.status == "dry_run" for item in results):
+        handed = produced_input(decision, decision.then_action) if decision.then_action else {}
         then = (
             f" After it runs, {_workflow_name(decision.then_action)} is planned next with the normalized matrix."
-            if decision.action == "normalize_expression" and decision.then_action
+            if decision.action == "normalize_expression" and "expression_file" in handed
             else f" After it runs, {_workflow_name(decision.then_action)} is planned next with the two priors."
-            if decision.action == "build_priors" and decision.then_action else ""
+            if decision.action == "build_priors" and "motif_file" in handed
+            else f" After it runs, {_workflow_name(decision.then_action)} is planned next with its output."
+            if handed else f" After it runs, {_workflow_name(decision.then_action)} is planned next."
+            if decision.then_action else ""
         )
+        if decision.later_actions:
+            then += " Then " + ", then ".join(_workflow_name(action) for action in decision.later_actions) + "."
         if plan.raw_counts is not None:
             then += " Or pick 'Normalize first' to normalize the expression matrix before this workflow."
         return NextTurnPrompt(
@@ -351,37 +356,69 @@ def build_next_turn_prompt(state: dict) -> NextTurnPrompt:
         )
 
     if (results and result_evaluation.get("status") == "completed" and decision.action == "normalize_expression"
-            and decision.then_action and decision.output_file):
-        # "Normalize, then run X": the normalization ran; X is offered with its output as X's expression matrix.
+            and decision.then_action and decision.output_file and takes(decision.then_action, "expression_file")):
+        # "Normalize, then run X": the normalization ran; X is offered with its output as X's expression matrix, and
+        # X's other inputs from the folder the matrix came from (2026-11-28).
         workflow = _workflow_name(decision.then_action)
+        carried = next_inputs(decision, decision.then_action, produced_input(decision, decision.then_action))
+        others = [value for field, value in carried.items() if field != "expression_file"]
         return NextTurnPrompt(
             kind="recommended_workflow",
             question=_ui_text_with_user_data(
                 f"{METHOD_LABELS[decision.normalization_method or 'snail']} normalization is done. "
                 f"Reply 'continue' to plan {workflow} with {user_data_token(0)} as its "
-                "expression matrix, ask a follow-up question, or describe another NetZoo goal.",
-                [decision.output_file],
+                "expression matrix"
+                + (" and " + ", ".join(user_data_token(index + 1) for index in range(len(others)))
+                   + " from the same folder as your data" if others else "")
+                + ", ask a follow-up question, or describe another NetZoo goal.",
+                [decision.output_file, *others],
             ),
             continuation_action=decision.then_action,
             expected_field="expression_file",
-            carried_inputs={"expression_file": decision.output_file},
+            carried_inputs=carried,
+            carried_parameters=next_parameters(decision, decision.then_action),
         )
 
     if (results and result_evaluation.get("status") == "completed" and decision.action == "build_priors"
-            and decision.then_action and decision.output_dir):
-        # "Build the priors, then run X" (SPONGE, 2026-11-08): X is offered with the two prior files.
-        motif, ppi = (str(Path(decision.output_dir) / name) for name in ("motif_prior.tsv", "ppi_prior.tsv"))
+            and decision.then_action and decision.output_dir and takes(decision.then_action, "motif_file")):
+        # "Build the priors, then run X" (SPONGE, 2026-11-08): X is offered with the two prior files, and with the
+        # matrix an earlier step made or the user's folder holds (2026-11-28).
+        carried = next_inputs(decision, decision.then_action, produced_input(decision, decision.then_action))
+        motif, ppi = carried["motif_file"], carried["ppi_file"]
+        others = [value for field, value in carried.items() if field not in ("motif_file", "ppi_file")]
         return NextTurnPrompt(
             kind="recommended_workflow",
             question=_ui_text_with_user_data(
                 f"The SPONGE priors are built. Reply 'continue' to plan {_workflow_name(decision.then_action)} with "
-                f"{user_data_token(0)} as its motif prior and {user_data_token(1)} as its PPI network, ask a "
-                "follow-up question, or describe another NetZoo goal.",
-                [motif, ppi],
+                f"{user_data_token(0)} as its motif prior and {user_data_token(1)} as its PPI network"
+                + (" and " + ", ".join(user_data_token(index + 2) for index in range(len(others))) if others else "")
+                + ", ask a follow-up question, or describe another NetZoo goal.",
+                [motif, ppi, *others],
             ),
             continuation_action=decision.then_action,
             expected_field="motif_file",
-            carried_inputs={"motif_file": motif, "ppi_file": ppi},
+            carried_inputs=carried,
+            carried_parameters=next_parameters(decision, decision.then_action),
+        )
+
+    if results and result_evaluation.get("status") == "completed" and decision.then_action:
+        # 2026-11-28: any other step the request continues ("build LIONESS networks, then run PORCUPINE"): the next
+        # step is offered with this step's output and its other files from the folder the data came from.
+        workflow = _workflow_name(decision.then_action)
+        carried = next_inputs(decision, decision.then_action, produced_input(decision, decision.then_action))
+        values = list(carried.values())
+        return NextTurnPrompt(
+            kind="recommended_workflow",
+            question=_ui_text_with_user_data(
+                f"The {plan.workflow} workflow is complete. Reply 'continue' to plan {workflow}"
+                + (" with " + ", ".join(user_data_token(index) for index in range(len(values))) if values else "")
+                + ", ask a follow-up question, or describe another NetZoo goal.",
+                values,
+            ),
+            continuation_action=decision.then_action,
+            expected_field=next(iter(carried), None),
+            carried_inputs=carried,
+            carried_parameters=next_parameters(decision, decision.then_action),
         )
 
     if results and result_evaluation.get("status") == "completed":
@@ -408,6 +445,26 @@ def build_next_turn_prompt(state: dict) -> NextTurnPrompt:
             "Enter a follow-up question or describe another NetZoo goal."
         ),
     )
+
+
+def chain_next_task(prompt: NextTurnPrompt) -> str:
+    """The typed text that plans the preparation step a chain offers next (SPONGE, SNAIL), read by code in the lean
+    call like an approved confirmation (2026-11-28): the steps after it, what the chain holds for them, its place."""
+    from ..graph.lean_call import CHAIN_NEXT
+    from ..lean.stated_settings import as_assignments
+
+    from ..contracts.interaction import CHAIN_FIELDS
+
+    carried = prompt.carried_parameters
+    later = [action for action in [carried.get("then_action"), *(carried.get("later_actions") or [])] if action]
+    step = f" CHAIN_STEP={carried['chain_step']};" if carried.get("chain_step") else ""
+    workflow = _workflow_name(prompt.continuation_action)
+    own = {f"{workflow}.{name}": value for name, value in carried.items() if name not in CHAIN_FIELDS}
+    if prompt.continuation_action == "reduce_dimensions":  # 2026-11-30: the table the step before it made
+        own.update({f"{workflow}.{name}": value for name, value in prompt.carried_inputs.items()})
+    return (f"{CHAIN_NEXT}{prompt.continuation_action}. The user accepted the next step of the request."
+            + "".join(f" then run {_workflow_name(action)} on it." for action in later)
+            + as_assignments({**own, **dict(carried.get("chain_settings") or {})}) + step)
 
 
 def build_follow_up_context(
@@ -451,7 +508,8 @@ def build_follow_up_context(
             )
             for action in workflow_candidates
         ],
-        continuation_action=prompt.continuation_action,
+        # A preparation step the chain offers next is not a workflow continuation (chain_next_task).
+        continuation_action=prompt.continuation_action if prompt.continuation_action in RUN_ACTIONS else None,
         expected_field=prompt.expected_field,
         required_fields=prompt.required_fields,
         alternative_action=prompt.alternative_action,
@@ -526,6 +584,8 @@ def resolve_next_turn_input(
     selected_action = resolution.selected_action or prompt.continuation_action
     if not selected_action:
         return None
+    if selected_action not in RUN_ACTIONS and selected_action == prompt.continuation_action:
+        return chain_next_task(prompt)
     stripped = original_reply.strip()
     looks_like_path = bool(
         re.search(r"[/\\]|\.(?:tsv|tab|txt|csv|gmt|npy)$", stripped, flags=re.IGNORECASE)
@@ -598,6 +658,8 @@ def build_workflow_continuation(
             if field not in OUTPUT_ROLE_FIELDS and field not in {"groups_file", "snail_aggregation"}
         }
         parameters.update(prompt.carried_inputs)
+    if prompt.carried_parameters and action == prompt.continuation_action:
+        parameters.update(prompt.carried_parameters)  # the rest of the request's chain and this step's settings
     return WorkflowContinuation(
         action=action, task=routing_window(task), parameters=parameters,
     )

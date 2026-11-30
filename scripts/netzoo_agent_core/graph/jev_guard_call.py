@@ -10,7 +10,6 @@ a DO or a DECLINE, never picks a workflow and writes no reason. A call that fail
 
 from __future__ import annotations
 
-import os
 import re
 from concurrent.futures import Future, ThreadPoolExecutor
 from functools import lru_cache
@@ -75,8 +74,9 @@ _POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="jev")
 
 
 def jev_mode() -> str:
-    mode = os.environ.get("NETZOO_JEV_GUARD", "off").strip().lower()
-    return mode if mode in ("shadow", "on") else "off"
+    from ..switches import value
+
+    return value("NETZOO_JEV_GUARD")
 
 
 @lru_cache(maxsize=1)
@@ -145,7 +145,25 @@ def _preparation_lines() -> list[str]:
         f"Required inputs: {', '.join(normalize.required_inputs)}. "
         f"Controls: normalization_method one of {methods} (default snail); "
         f"{_defaults('normalize_expression', skip=('normalization_method',))}.",
+        dimension_reduction_line(),
     ]
+
+
+def dimension_reduction_line() -> str:
+    """2026-11-30 (user): PCA, t-SNE or UMAP on any numeric table -- an analysis step, alone or after a step whose
+    output is a table (SNAIL's matrix, LIONESS-PANDA's or SCORPION's networks, PORCUPINE's pathway scores)."""
+    from workflow_registry import ACTION_DEFINITIONS
+
+    step = ACTION_DEFINITIONS["reduce_dimensions"]
+    return ("- DIMENSION-REDUCTION (PCA, t-SNE or UMAP; an analysis of any numeric table, not a network workflow): "
+            "places the samples of a table (an expression matrix, sample-specific networks, pathway scores or any "
+            "other numeric table) in two or a few dimensions, to see which samples are alike -- PCA (principal "
+            "components, with the variance each explains), t-SNE or UMAP (neighbourhood embeddings). It can run alone "
+            "or after a step whose output is such a table. Produces a coordinates table and a scatter plot, coloured by "
+            f"group when a groups file is given. Required inputs: {', '.join(step.required_inputs)}. Controls: "
+            "reduction_method pca (default), tsne or umap; n_components default 2; observations auto (samples are the "
+            "columns or the rows); perplexity (t-SNE); n_neighbors (UMAP); scale_data default False; seed default 0; "
+            "groups_file.")
 
 
 def request_sentences(task: str) -> list[str]:
@@ -357,20 +375,6 @@ def check_typed_data(task: str, workflows) -> dict:
     result = {"violated": None, "data": data, "same_samples": same, "ruled_out": reasons,
               "cost": (out.get("usage") or {}).get("cost", 0)}
     ruled_by = {name: "data" for name, reason in reasons.items() if reason}
-    from ..interpretation.data_has import HAS_INSTRUCTIONS, data_has_mode
-
-    if data_has_mode() == "on" and workflows and not all(reasons.values()):
-        # has-incompatible-2026-10-30: what the user says they have, ruling out only through an explicit
-        # incompatible_input_artifacts entry (j2 Q18: "What we have is a bulk RNA-seq expression matrix" for SAMBAR).
-        has_out = _decide(f"User request:\n{task}", {"has": {"type": "choice", "instructions": HAS_INSTRUCTIONS,
-                                                             "criteria": DATA_CRITERIA}})
-        has = (has_out["answers"]["has"]["choice"], has_out["answers"]["has"]["confidence"])
-        result["cost"] += (has_out.get("usage") or {}).get("cost", 0)
-        for name in workflows:
-            if not reasons[name] and has[1] >= THRESHOLD \
-                    and has[0] in (_typed_contracts().get(name) or {}).get("incompatible", ()):
-                reasons[name], ruled_by[name] = f"{name} incompatible_input_artifacts: {has[0]}", "has"
-        result |= {"has": has}
     for name in workflows:  # 2026-11-06: a named producer's registered output is the data's type; a read disagreeing
         if reasons[name] and reasons[name] != SAME_SAMPLE_LINE and _registry_input(task, name):  # with it is no rule-out
             reasons[name], result["registry_veto"] = None, {name: sorted(_registry_input(task, name))}

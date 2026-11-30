@@ -38,6 +38,9 @@ def test_the_shipped_data_list_is_every_tracked_data_folder():
     ("Run a demo of DRAGON.", True),
     ("Run it once on the toy data.", True),
     ("先試跑一下 PANDA", True),
+    ("Run a demo.", True),
+    ("Use the files in data/porcupine-demo-ov.", False),
+    ("They are in data/porcupine-toy/pathways.gmt and demo_counts.tsv", False),
 ])
 def test_a_demo_request_is_a_whole_word(task, demo):
     assert _is_demo_request(task) is demo

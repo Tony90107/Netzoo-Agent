@@ -9,7 +9,15 @@ def isolated_gene_authority(tmp_path_factory, monkeypatch):
     Online lookup is enabled by default in production because NCBI and Ensembl
     need no credentials. A test that wants the online path patches the resolver
     or overrides these variables itself.
+
+    Every behaviour switch starts at its declared default, the value the app
+    ships with (netzoo_agent_core.switches, 2026-11-30): a switch set in the
+    shell or a .env never changes which decision path a test runs.
     """
+    from netzoo_agent_core.switches import SWITCHES
+
+    for name in SWITCHES:
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("NETZOO_GENE_ONLINE_LOOKUP", "off")
     # Sidebar titles call the router model in a thread; tests never reach a provider.
     monkeypatch.setenv("NETZOO_AUTO_TITLE", "off")
@@ -19,6 +27,32 @@ def isolated_gene_authority(tmp_path_factory, monkeypatch):
         "NETZOO_GENE_CACHE_PATH",
         str(tmp_path_factory.mktemp("gene-cache") / "gene_validation.sqlite3"),
     )
+
+
+@pytest.fixture(autouse=True)
+def shipped_data_only(monkeypatch):
+    """The project's data/ is searched as shipped: a user's own folder there (2026-11-24: data/porcupine-demo-ov,
+    untracked) is the app's to find, not the tests'. Folders a test builds elsewhere are searched as usual."""
+    import netzoo_agent_core.data.bundles as bundles
+    from netzoo_agent_core.data.discovery import SHIPPED_DATA_DIRECTORIES
+    from netzoo_agent_core.settings import PROJECT_ROOT
+
+    data = (PROJECT_ROOT / "data").resolve()
+    original = bundles._candidate_directories
+
+    def shipped(action, nearby):
+        kept = []
+        for directory in original(action, nearby):
+            try:
+                parts = directory.relative_to(data).parts
+            except ValueError:
+                kept.append(directory)
+                continue
+            if not parts or parts[0] in SHIPPED_DATA_DIRECTORIES:
+                kept.append(directory)
+        return kept
+
+    monkeypatch.setattr(bundles, "_candidate_directories", shipped)
 
 
 def pytest_addoption(parser):

@@ -15,8 +15,6 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
 from netzoo_agent_core.capability_sheet import sheet_entries  # noqa: E402
 from netzoo_agent_core.contracts.capability_check import CONDITIONS  # noqa: E402
-from netzoo_agent_core.graph.menu_reading_call import build_menu_reading_messages, read_menu  # noqa: E402
-from netzoo_agent_core.interpretation.menu_decision import decide_menu  # noqa: E402
 from netzoo_agent_core.interpretation.menu_reader import (  # noqa: E402
     CONDITION_FIELDS, WANTED_FIELDS, menu_text, name_key, quote_in, reader_model, request_layout, to_menu_reading,
 )
@@ -168,18 +166,6 @@ def test_menu_shows_every_result_workflow_control_and_off_menu_record():
     assert "granularity=per_sample" not in text and "signed=signed" not in text
 
 
-def test_layout_lists_sentences_and_numbers():
-    task = ("We have 2,000 genes in twelve samples, log2 at 1e-4. Run it on expr_t2d.tsv from the 10x run! "
-            "One network, please.")
-    layout = request_layout(task)
-    assert len(layout.sentences) == 3
-    assert [(n.text, n.value) for n in layout.numbers] == [("2,000", 2000), ("twelve", 12), ("1e-4", 0.0001)]
-    assert all(quote_in(n.context, task) for n in layout.numbers)
-    system, human = build_menu_reading_messages(task)
-    assert "RESULTS ON THE MENU" in system.content
-    assert "s3. One network, please." in human.content and 'n2 = twelve: "' in human.content
-
-
 # --- verbatim quotes -----------------------------------------------------------------------------------------------
 
 TASK = ("We have RNA-seq from 64 kidney biopsies and a TF motif prior. I’m not sure whether the samples are "
@@ -244,19 +230,6 @@ def test_a_number_of_tables_is_no_sample_count():
     assert reading.sample_count.status == "not_stated"
 
 
-def test_off_menu_needs_the_users_words_naming_the_result():
-    task = "Call somatic SNVs from our BAM files and give me a filtered VCF."
-    named, _ = read(task, wanted=[item("give me a filtered VCF", result=result(
-        "off_menu_result", "give me a filtered VCF", outside="a filtered VCF"))])
-    assert named.wanted[0].outside_name == "a filtered VCF"
-    assert decide_menu(named, task).kind == "DECLINE"
-    unnamed, report = read(task, wanted=[item("give me a filtered VCF", result=result(
-        "off_menu_result", "annotated variants", outside="annotated variants"))])
-    assert unnamed.wanted[0].artifact.status == "not_stated"
-    assert decide_menu(unnamed, task).kind != "DECLINE"
-    assert any("wanted[0].result" in line for line in report.dropped)
-
-
 def test_results_named_as_a_menu_result_kind_or_doubt():
     task = "We want TF activity or TF targeting per patient, or maybe just a network."
     reading, _ = read(task, wanted=[
@@ -312,62 +285,6 @@ def test_numbers_in_a_doubt_sentence_are_alternatives():
     assert plain.sample_count.status == "stated" and plain.sample_count.value == 5
 
 
-def test_a_count_doubt_with_number_words():
-    task = "Run LIONESS-PANDA on the acorn panel. I do not know whether it has two samples or five."
-    reading, _ = read(task, numbers={"n1": number("sample_count"), "n2": number("sample_count")},
-                      sentences={"s2": sentence("I do not know whether it has two samples or five", "sample_count",
-                                                ["two", "five"])})
-    assert reading.sample_count.status == "conflicting" and reading.sample_count.values == [2, 5]
-    assert decide_menu(reading, task).kind == "ASK"
-
-
-def test_one_control_given_two_values_is_unsure_between_them():
-    task = "Can OTTER run with our approved lam setting? The note could be 0.3 or 3.0."
-    reading, _ = read(task, numbers={"n1": number("setting", workflow="OTTER", control="lam"),
-                                     "n2": number("setting", workflow="OTTER", control="lam")})
-    assert [(s.control, s.unsure, s.values) for s in reading.settings] == [("lam", True, ["0.3", "3.0"])]
-    decision = decide_menu(reading, task)
-    assert decision.kind == "ASK" and decision.questions[0].dimension == "setting:OTTER.lam"
-
-
-def test_a_question_naming_a_result_asks_for_it():
-    task = "Can BONOBO output a cohort-level aggregate network directly? Which one should I run?"
-    reading, _ = read(task, wanted=[
-        item("Can BONOBO output a cohort-level aggregate network directly?",
-             granularity=said("whole_cohort", "a cohort-level aggregate network")),
-        item("Which one should I run?")])
-    assert [w.form for w in reading.wanted] == ["deliverable", "question_to_us"]
-    assert decide_menu(reading, task).kind == "DECLINE"
-
-
-def test_a_choice_between_workflows_is_asked_as_the_goal():
-    task = "Should I be using COBRA or CONDOR on our lupus nephritis cohort?"
-    reading, _ = read(task, wanted=[item(task, result=result("choice_between_workflows", task))],
-                      roles={"COBRA": "choice", "CONDOR": "choice"})
-    assert reading.wanted[0].artifact.status == "not_stated" and reading.wanted[0].method_choice == [task]
-    decision = decide_menu(reading, task)
-    assert decision.kind == "CLARIFY"
-    # the roles alone are the same evidence
-    reading, report = read(task, wanted=[item(task, result=result("workflow_only", "COBRA"))],
-                           roles={"COBRA": "choice", "CONDOR": "choice"})
-    assert reading.wanted[0].method_choice == [task] and decide_menu(reading, task).kind == "CLARIFY"
-    # one name found: still the goal, never that workflow's run
-    one = "Should I use COBRA here, or something else?"
-    reading, _ = read(one, wanted=[item(one, result=result("choice_between_workflows", one))])
-    assert decide_menu(reading, one).kind == "CLARIFY"
-
-
-def test_names_found_by_code_get_roles_and_background_ones_are_not_counted():
-    task = "Run PANDA on expr_ipf.tsv with motif.tsv, ppi.tsv and the adjusted matrix from COBRA."
-    reading, _ = read(task, wanted=[item("Run PANDA on expr_ipf.tsv", result=result("workflow_only", "Run PANDA"))],
-                      roles={"PANDA": "target", "COBRA": "background"},
-                      data={"expression": ("expr_ipf.tsv", "has"), "motif_prior": ("motif.tsv", "has"),
-                            "ppi": ("ppi.tsv", "has")})
-    assert reading.context_mentions == ["COBRA"]
-    decision = decide_menu(reading, task)
-    assert decision.kind == "DO" and decision.workflows == ["PANDA"]
-
-
 def test_a_doubt_about_none_goes_to_the_one_field_its_values_fit():
     task = "We want a TF network. We have not decided whether per-sample TF activity or per-sample TF networks."
     reading, report = read(task, wanted=[item("We want a TF network", result=result(
@@ -382,20 +299,6 @@ def test_an_unregistered_lioness_version_is_found_by_its_name():
     task = "Can registered OTTER produce a network per individual using LIONESS-OTTER, or LIONESS-PANDA?"
     reading, _ = read(task)
     assert reading.unregistered_methods == ["LIONESS-OTTER"]
-
-
-def test_sentence_doubts_set_their_field():
-    task = ("We have 3,000 columns from the core. I'm not sure whether those columns are single cells or pooled bulk "
-            "samples. We want a TF-gene network for each column.")
-    reading, _ = read(task, wanted=[item("a TF-gene network for each column", result=result(
-        "menu_result", "TF-gene network", value="regulatory_network"),
-        granularity=said("per_sample", "for each column"))],
-        sentences={"s2": sentence("I'm not sure whether those columns are single cells or pooled bulk samples",
-                                  "data_unit", ["single_cells", "bulk_samples"])})
-    assert reading.conditions["data_unit"].status == "unsure"
-    assert set(reading.conditions["data_unit"].values) == {"single_cells", "bulk_samples"}
-    decision = decide_menu(reading, task)
-    assert decision.kind == "ASK" and [q.dimension for q in decision.questions] == ["data_unit"]
 
 
 def test_a_doubt_without_two_values_gets_the_menus_values_and_wrong_words_drop_it():
@@ -472,38 +375,6 @@ def test_conditions_and_flags_need_words():
     reading, _ = read(task, conditions={"data_unit": said("single_cells", "single cells")},
                       run_requested={"quote": "start immediately", "value": True})
     assert reading.conditions["data_unit"].value == "single_cells" and not reading.run_requested
-
-
-def test_a_failed_call_is_a_failed_reading():
-    class Broken:
-        def with_structured_output(self, *args, **kwargs):
-            raise RuntimeError("provider down")
-
-    read_ = read_menu("Run PANDA on expr.tsv", Broken())
-    assert read_.reading.status == "failed" and "provider down" in read_.error
-    assert decide_menu(read_.reading, "Run PANDA on expr.tsv").kind == "UNCHECKED"
-
-
-def test_a_decoded_call_is_checked_and_converted():
-    task = "Run PANDA on expr.tsv with motif.txt and ppi.txt."
-    data = payload(task, wanted=[item("Run PANDA on expr.tsv", result=result("workflow_only", "Run PANDA"))],
-                   data={"expression": ("expr.tsv", "has"), "motif_prior": ("motif.txt", "has"),
-                         "ppi": ("ppi.txt", "has")},
-                   run_requested={"quote": "Run PANDA", "value": True})
-
-    class Model:
-        def with_structured_output(self, schema, **kwargs):
-            assert kwargs == {"method": "function_calling", "include_raw": True, "strict": True}
-            defs = schema.model_json_schema()["$defs"]
-            assert set(defs["SentencesWire"]["properties"]) == {"s1"} and set(defs["NamesWire"]["properties"]) == {
-                "PANDA"}
-            return type("Adapter", (), {"invoke": lambda self, messages: {
-                "parsed": schema.model_validate(data), "raw": None}})()
-
-    read_ = read_menu(task, Model())
-    assert read_.reading.status == "read" and read_.reading.data == ["expression", "motif_prior", "ppi"]
-    decision = decide_menu(read_.reading, task)
-    assert decision.kind == "DO" and decision.workflows == ["PANDA"]
 
 
 def test_every_sheet_off_menu_value_is_a_schema_value():

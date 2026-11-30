@@ -77,7 +77,9 @@ def _per_sample_version(workflow: str) -> str | None:
 
 _RE = __import__("re")
 _CLAUSE = _RE.compile(r"[.;:!?\n，。；：！？]|,\s|、")
-_NEGATION = _RE.compile(r"\b(?:no|not|never|without|deleted|discarded|lost|unavailable)\b|n't\b|沒有|沒|無|未|不|刪", _RE.I)
+# 不 is a negation, but not in 不同 (different), 不少 (many), 不錯, 不久, 不斷, 不過 (but), 不但/不僅/不只 (not only).
+_NEGATION = _RE.compile(r"\b(?:no|not|never|without|deleted|discarded|lost|unavailable)\b|n't\b|沒有|沒|無|未"
+                        r"|不(?![同少錯久斷過但僅只])|刪", _RE.I)
 _NON_COUNT = _RE.compile(
     r"(?<![A-Za-z0-9])(?:log2?\s*\(?\s*)?(?:TPM|[FR]PKM)(?:\s*\+\s*1\s*\))?(?![A-Za-z0-9])"
     # CPM is also a gene (carboxypeptidase M): only as a unit ("log2 CPM", "CPM-normalized", "in CPM")
@@ -90,6 +92,27 @@ _RAW_COUNTS = _RE.compile(
     r"raw\s+(?:\w+\s+){0,2}counts?|read[- ]counts?|integer\s+counts?|unnormali[sz]ed\s+counts?"
     r"|count\s+(?:matrix|table)|featureCounts|HTSeq|原始.{0,6}(?:counts?|計數)|read\s*count"
     r"|\bcounts?\b", _RE.I)  # bare "the counts are in data.tsv" (Gemini review): count data stated, no refusal
+_COUNT_WORD = r"(?:raw\s+|read\s+|integer\s+|gene\s+)?counts?\b"
+_COUNTS_ABSENT = _RE.compile(  # the counts themselves are said to be missing, or the data are said not to be counts
+    rf"\b(?:no|without|lack(?:ing)?|missing)\s+(?:the\s+|any\s+)?(?:\w+\s+){{0,2}}?{_COUNT_WORD}"
+    rf"|\b(?:don'?t|do\s+not|didn'?t|did\s+not|never|no\s+longer)\s+(?:have|has|had|keep|kept|save|saved|get|got|"
+    rf"receive[d]?|store[d]?|export(?:ed)?)\s+(?:the\s+|any\s+|our\s+)?(?:\w+\s+){{0,2}}?{_COUNT_WORD}"
+    r"|\bcounts?\b(?:\s+\w+){0,4}?\s+(?:(?:was|were|is|are|has\s+been|have\s+been)\s+)?(?:not|never)\s+(?:\w+\s+)?"
+    r"(?:saved|kept|available|stored|exported|provided|retained|shared|included|deposited|released|generated)\b"
+    r"|\bcounts?\b(?:\s+\w+){0,4}?\s+(?:(?:was|were|is|are|got|have\s+been|has\s+been)\s+)?"
+    r"(?:lost|deleted|discarded|unavailable|gone|missing)\b"
+    rf"|\b(?:not|aren'?t|isn'?t|weren'?t|wasn'?t)\s+(?:the\s+|any\s+)?{_COUNT_WORD}"
+    r"|沒有.{0,12}(?:counts?|計數)|(?:counts?|計數).{0,10}(?:沒有|不見|遺失|刪|沒存|沒保存|沒保留)"
+    r"|不是.{0,6}(?:counts?|計數)", _RE.I)
+
+
+def _counts_stated(task: str) -> bool:
+    """R8 (2026-11-30, architecture repair 1.1): some clause states count data. A negation elsewhere in the clause does
+    not take it back ("raw counts that are not normalized yet", "we never got around to normalizing the raw counts"):
+    only words saying the counts are missing ("the read counts were not saved", "也沒有任何 read counts") or that
+    the data are not counts do. A clause of doubt ("not sure whether raw counts or TPM") states nothing."""
+    return any(_RAW_COUNTS.search(part) and not _COUNTS_ABSENT.search(part) and not _DOUBT.search(part)
+               for part in _clauses(task))
 _OTHER_DATA = _RE.compile(r"\bpreviously\b|\bpublished\b|\bearlier\b|以前|之前|發表", _RE.I)
 
 
@@ -99,15 +122,17 @@ def _clauses(task: str) -> list[str]:
 
 def non_count_scale(task: str) -> str:
     """R8 (2026-11-21; advisor 2026-11-11: SNAIL takes raw counts): the words calling the expression TPM, FPKM, CPM,
-    log values or microarray intensities, when no clause of the request states raw counts. Clauses with a negation
-    are skipped both ways ("the read counts were not saved" is no raw-count statement; "not sure whether raw counts
-    or TPM" states neither), and a scale in a clause about other data ("previously we published TPM") is no
-    statement either. Any counts named (even "the counts are in data.tsv") means no refusal: a wrong refusal costs
-    more than a run that SNAIL's own input check can still stop. Empty when the request states counts or no other
-    scale."""
-    plain = [part for part in _clauses(task) if not _NEGATION.search(part)]
-    if any(_RAW_COUNTS.search(part) for part in plain):
+    log values or microarray intensities, when no clause of the request states raw counts (`_counts_stated`: a
+    negation takes a count statement back only when it says the counts are missing -- "the read counts were not
+    saved" -- not when it is about something else, "raw counts that are not normalized yet"; 2026-11-30, the old
+    whole-clause rule refused those with the wrong reason "no raw counts"). A scale is read only from clauses with
+    no negation and no doubt ("not sure whether raw counts or TPM" states neither), and a scale in a clause about
+    other data ("previously we published TPM") is no statement either. Any counts named (even "the counts are in
+    data.tsv") means no refusal: a wrong refusal costs more than a run that SNAIL's own input check can still stop.
+    Empty when the request states counts or no other scale."""
+    if _counts_stated(task):
         return ""
+    plain = [part for part in _clauses(task) if not _NEGATION.search(part) and not _DOUBT.search(part)]
     return next((found.group(0).strip() for part in plain
                  if not _OTHER_DATA.search(part) and (found := _NON_COUNT.search(part))), "")
 
@@ -140,6 +165,25 @@ _WANTS = _RE.compile(r"\b(?:need|needs|want|wants|please|would\s+like|give\s+me|
                      r"|想要|需要|請|幫我", _RE.I)
 
 
+_REFUSED_ALIAS = {"coexpression_matrix": "coexpression_network"}
+
+
+def refused_inputs(workflow: str) -> list[str]:
+    """The input artifacts `workflow`'s contract refuses: output_capability.incompatible_input_artifacts, and the
+    request-level input checks with a "refuses_input:<artifact>" limit (2026-11-30: LIONESS-PANDA's "An aggregate
+    COBRA adjusted co-expression artifact is not a direct LIONESS handoff" was enforced only by the contract veto, which
+    was never switched on, so no live code acted on it)."""
+    from . import _specs
+
+    spec = _specs().get(workflow) or {}
+    found = list((spec.get("output_capability") or {}).get("incompatible_input_artifacts") or [])
+    for item in spec.get("input_checks") or []:
+        limit = str(item.get("limit") or "")
+        if item.get("scope") == "request" and limit.startswith("refuses_input:"):
+            found.append(_REFUSED_ALIAS.get(limit.split(":", 1)[1], limit.split(":", 1)[1]))
+    return list(dict.fromkeys(found))
+
+
 def held_incompatible_input(task: str, workflow: str) -> tuple[str, str]:
     """R10 (2026-11-21, workflows/*.yaml output_capability.incompatible_input_artifacts): the artifact the request says
     the user already has (a clause with "computed", "stored", "we have"...; none with "need", "build", "please"...) that
@@ -155,7 +199,7 @@ def held_incompatible_input(task: str, workflow: str) -> tuple[str, str]:
         if words and any(_RE.search(words, part, _RE.I) and not _RE.search(
                 "|".join(w for w, _ in _ARTIFACT_WORDS.values()), part, _RE.I) for part in plain):
             return "", ""
-    for artifact in spec.get("incompatible_input_artifacts") or []:
+    for artifact in refused_inputs(workflow):
         if artifact not in _ARTIFACT_WORDS:
             continue
         words, label = _ARTIFACT_WORDS[artifact]
@@ -269,11 +313,18 @@ _PER_CELL_NETWORK = _RE.compile(
     r"|每(?:一)?(?:個|顆)細胞(?!類型|株|群)[^。；]{0,20}?網路", _RE.I)
 
 
+_CONTRAST = _RE.compile(r"\brather\s+than\b|\binstead\s+of\b|\bnot\s+possible\b|\bimpossible\b|而不是|不是要", _RE.I)
+
+
 def per_cell_networks(task: str) -> str:
     """R11 (2026-11-22; scorpion.yaml: one network per group of cells): the request's words asking for a network for
-    each individual cell. A cell type, line, population or cluster is a group, not a cell."""
-    found = _PER_CELL_NETWORK.search(task)
-    return found.group(0).strip() if found else ""
+    each individual cell. A cell type, line, population or cluster is a group, not a cell. A clause that sets the
+    per-cell network aside ("Rather than a network for each cell, ...", "I know a network for each cell is not
+    possible") asks for no such thing (2026-11-30, repair 1.2: both were refused as asking for it)."""
+    for part in _clauses(task):
+        if (found := _PER_CELL_NETWORK.search(part)) and not _NEGATION.search(part) and not _CONTRAST.search(part):
+            return found.group(0).strip()
+    return ""
 
 
 _PER_SAMPLE = _RE.compile(r"\b(?:each|every|per|individual|separate|own)\b|sample-specific|patient-specific|每(?:一)?(?:個|位|隻)", _RE.I)
@@ -330,6 +381,9 @@ def expression_without_networks(task: str) -> bool:
 
 _GONE = _RE.compile(r"\b(?:deleted|lost|gone|discarded|no longer (?:exists?|available|there)|can'?t be recovered|"
                    r"cannot be recovered|were not (?:kept|saved)|was not (?:kept|saved)|never (?:kept|saved))\b", _RE.I)
+_STILL_HAVE = _RE.compile(  # some copy of the data is still there, or was made again
+    r"\b(?:copy|copies|backup|back-up|duplicate|mirror|archived|still\s+(?:have|has|got|keep)|"
+    r"re-?sequenc\w*|re-?generat\w*|re-?quantif\w*|re-?ran|re-?run)\b|備份|副本|還有一份|重新定序", _RE.I)
 _EXPRESSION_WORDS = _RE.compile(r"\b(?:expression(?: data| matrix| values| table)?|RNA-?seq data|raw counts|count matrix|"
                                 r"read counts|normali[sz]ed data)\b", _RE.I)
 
@@ -339,7 +393,7 @@ def expression_gone(task: str) -> str:
     one): the clause saying the user's expression data no longer exist ("the original expression data were deleted and
     can't be recovered"), when no clause says they still have one. Empty otherwise."""
     gone = [part.strip() for part in _clauses(task) if _EXPRESSION_WORDS.search(part) and _GONE.search(part)]
-    if not gone:
+    if not gone or _STILL_HAVE.search(task):  # "deleted from the server but I have a local copy" (repair 1.2)
         return ""
     # Any other clause naming expression data (TPM, counts, RNA-seq ...) means some expression is still there: "we
     # kept only the TPM matrix; the read counts were not saved" is R8's case, not this one.
@@ -351,6 +405,9 @@ def expression_gone(task: str) -> str:
 _FEW_CELLS = _RE.compile(r"\b(?:only\s+)?(\d{1,2})\s+(?:single\s+)?(?:cells|nuclei)\b(?:\s+in\s+total|\s+in\s+all|\s+altogether)?",
                          _RE.I)
 _FILTERED = _RE.compile(r"\b(?:filter(?:ed)?(?: out)?|removed?|discard(?:ed)?|exclud(?:ed|e)|dropped|QC)\b", _RE.I)
+_MANY_CELLS = _RE.compile(r"\b(?:hundreds|thousands|tens\s+of\s+thousands|many\s+thousands)\s+of\s+(?:single\s+)?"
+                         r"(?:cells|nuclei)\b|上千|數千|上萬|數萬", _RE.I)
+_OTHER_RUN = _RE.compile(r"\b(?:pilot|preliminary|previous|earlier|old|test\s+run|last\s+year)\b|先導|之前|以前", _RE.I)
 _NEGATIVE_VALUES = _RE.compile(r"\bz-?scores?\b|\bnegative values?\b|\bscaled\b[^.;]{0,30}\b(?:matrix|data)\b", _RE.I)
 
 
@@ -359,9 +416,11 @@ def scorpion_input_broken(task: str) -> tuple[str, str] | None:
     fewer than 30"; scorpion_io: non-negative values only): ("label", code-written reason) when the request states fewer
     than 30 cells in total, or that its only matrix holds negative (scaled, z-score) values with no counts left."""
     many = any(int(n.replace(",", "")) >= 30 for n in _RE.findall(r"\b(\d[\d,]*)\s+(?:single\s+)?(?:cells|nuclei)\b", task, _RE.I))
+    many = many or bool(_MANY_CELLS.search(task))  # "thousands of cells" (repair 1.2)
     for part in _clauses(task):
         found = _FEW_CELLS.search(part)
         if (found and int(found.group(1)) < 30 and not many and not _FILTERED.search(part)
+                and not _OTHER_RUN.search(part)  # "our pilot had only 20 cells" is not the data to run (repair 1.2)
                 and _RE.search(r"\b(?:only|total|in all|altogether)\b", part, _RE.I)):  # review: "filtered out only 15"
             return (found.group(0), f'SCORPION builds a network only from a group of at least 30 cells, and the request '
                                     f'has "{found.group(0).strip()}".')
@@ -370,6 +429,22 @@ def scorpion_input_broken(task: str) -> tuple[str, str] | None:
         return ("negative values", f'SCORPION reads non-negative counts, and the request says "{negative}" while '
                                    f'"{expression_gone(task)}".')
     return None
+
+
+_SAMPLE_COUNT = _RE.compile(
+    r"\b(?:\d[\d,]*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
+    r"sixteen|seventeen|eighteen|nineteen|twenty)\s+(?:[\w-]+\s+){0,2}?(?:samples|biopsies|specimens|libraries|"
+    r"profiles|arrays|tumou?rs|time\s?points|replicates|tissues)\b", _RE.I)
+
+
+def larger_sample_count(task: str, minimum: int) -> str:
+    """R2's counter-evidence (2026-11-30, repair 1.2): words stating a number of samples (biopsies, libraries,
+    profiles...) that meets `minimum`, so the smaller count the form read ("five patients") is not the number of
+    samples ("each gave three biopsies, 15 samples in all"). Empty when there are none."""
+    from ..workflow_conditions import stated_numbers
+
+    return next((found.group(0) for found in _SAMPLE_COUNT.finditer(task)
+                 if any(value >= minimum for value in stated_numbers(found.group(0)))), "")
 
 
 FOLLOW_UP = "\nUser follow-up: "

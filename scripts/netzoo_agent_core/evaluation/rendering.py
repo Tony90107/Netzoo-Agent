@@ -332,16 +332,48 @@ def render_compact_execution_response(
             elif not has_dry_run and not path.exists():
                 suffix = " (not created)"
             label = ("Normalized expression matrix" if plan.workflow == "NORMALIZE-EXPRESSION" and item.field == "output_file"
+                     else "Coordinates table" if plan.workflow == "DIMENSION-REDUCTION" and item.field == "output_file"
                      else _compact_field_label(item.field))
             lines.append(f"- {label}: {item.value}{suffix}")
-    if plan.workflow == "SPONGE-PRIORS" and (then := (plan.decision or {}).get("then_action")):
+            if plan.workflow == "DIMENSION-REDUCTION" and item.field == "output_file":  # 2026-11-30: plot and record
+                from ..data.dimension_reduction import plot_path, record_path
+
+                lines += [f"- Scatter plot: {plot_path(item.value)}", f"- Run record: {record_path(item.value)}"]
+    from ..cli.chain_steps import PRODUCES, takes
+
+    then = (plan.decision or {}).get("then_action")
+    hands = then and any(takes(then, field) for *_, field in PRODUCES.get((plan.decision or {}).get("action"), ()))
+    if then and not hands:
+        # 2026-11-29 (live): "SPONGE-PRIORS on the normalized matrix" -- the next step reads nothing this one makes.
+        lines.extend(["", "Then", f"- {workflow_name(then)} next: "
+                      + ("planned after this step runs, once you confirm it." if has_dry_run
+                         else "reply 'continue' to plan it.")])
+    elif then == "reduce_dimensions":
+        # 2026-11-30 (user): the step's table is this step's output and its output path has a default, so nothing is
+        # asked then; the method the request named is said.
+        from ..data.dimension_reduction import METHOD_LABELS as DIMRED_LABELS
+
+        method = (plan.decision or {}).get("chain_settings", {}).get("DIMENSION-REDUCTION.reduction_method", "pca")
+        made = "the normalized matrix" if plan.workflow == "NORMALIZE-EXPRESSION" else "this step's output"
+        lines.extend(["", "Then", f"- {DIMRED_LABELS.get(method, 'PCA')} ({workflow_name(then)}) on {made}: "
+                      + ("planned after this step runs, once you confirm it" if has_dry_run
+                         else "reply 'continue' to plan it")
+                      + f"; it reads {made} as its table, so no other input is needed."])
+    elif plan.workflow == "SPONGE-PRIORS" and then:
         lines.extend(["", "Then", f"- {workflow_name(then)} with the two priors: "
                       + ("planned after this step runs, once you confirm it; its other inputs are asked then."
                          if has_dry_run else "reply 'continue' to plan it; its other inputs are asked then.")])
-    if plan.workflow == "NORMALIZE-EXPRESSION" and (then := (plan.decision or {}).get("then_action")):
+    elif plan.workflow == "NORMALIZE-EXPRESSION" and then:
         lines.extend(["", "Then", f"- {workflow_name(then)} on the normalized matrix: "
                       + ("planned after this step runs, once you confirm it; its other inputs are asked then."
                          if has_dry_run else "reply 'continue' to plan it; its other inputs are asked then.")])
+    elif plan.workflow != "SPONGE-PRIORS" and then:
+        # 2026-11-28: any step a request continues ("build LIONESS networks, then run PORCUPINE").
+        lines.extend(["", "Then", f"- {workflow_name(then)} on this step's output: "
+                      + ("planned after this step runs, once you confirm it; its other inputs are asked then."
+                         if has_dry_run else "reply 'continue' to plan it; its other inputs are asked then.")])
+    if (later := (plan.decision or {}).get("later_actions")) and (plan.decision or {}).get("then_action"):
+        lines.extend(f"- then {workflow_name(action)}, offered once the step before it has run." for action in later)
 
     if has_failure:
         log_files = [item.log_file for item in results if item.log_file]

@@ -30,10 +30,11 @@ def build_workflow_plan(
     project_policy: ProjectPolicySnapshot | dict | None = None,
     content_mapper: Any | None = None,
     requirements: RequestRequirements | dict | None = None,
+    input_confirmation: dict | None = None,
 ) -> WorkflowPlan:
     """Turn intent into an evidence-backed, multi-step NetZoo workflow.
 
-    *requirements*: the turn's RequestRequirements (plan item 2).
+    *requirements*: the turn's RequestRequirements (plan item 2); *input_confirmation*: contracts.InputConfirmation.
     """
     if raw_decision.action == "download_string":
         decision = raw_decision.model_copy(deep=True)
@@ -69,11 +70,11 @@ def build_workflow_plan(
         retrieved_episodes,
         project_policy,
         content_mapper,
-        requirements,
+        requirements, input_confirmation,
     )
     if isinstance(context_or_plan, WorkflowPlan):
         return context_or_plan
     evidence = _build_evidence_ledger(context_or_plan)
     # A normalization whose stated needs fit several methods asks which one (normalization_request).
     evidence.extend(method_choice_evidence(context_or_plan.decision))
-    return with_raw_count_note(_assemble_workflow_plan(context_or_plan, evidence), raw_decision.action)
+    return with_raw_count_note(_assemble_workflow_plan(context_or_plan, evidence), raw_decision.action, task)

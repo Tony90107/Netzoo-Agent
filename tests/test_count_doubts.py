@@ -20,7 +20,6 @@ from test_request_facts import _facts, _proposal  # noqa: E402
 from netzoo_agent_core.interpretation.capability_check import build_capability_check, understanding_paragraph  # noqa: E402
 from netzoo_agent_core.interpretation.count_words import side_by_side_values  # noqa: E402
 from netzoo_agent_core.interpretation.input_bindings import bound_expression_samples  # noqa: E402
-from netzoo_agent_core.interpretation.veto_evidence import _side_by_side  # noqa: E402
 
 KEY = "lioness_panda.per_sample_networks"
 TASK = "Build a LIONESS-PANDA network for each sample in tumour_expression.tsv; it holds two or ten samples."
@@ -47,11 +46,6 @@ def test_side_by_side_numbers_are_candidates_and_quantities_of_different_things_
     assert side_by_side_values("88 donors: 44 AD, 44 controls", 44) == []
     assert side_by_side_values("6 tumours x 900 genes", 6) == []
     assert side_by_side_values("rna_85.csv holds 85 samples", 85) == []
-
-
-def test_the_veto_layer_reads_the_same_rule():
-    assert _side_by_side("either 8 or 15 tumours", 8.0)
-    assert not _side_by_side("88 donors: 44 AD, 44 controls", 88.0)
 
 
 def test_one_number_of_two_side_by_side_is_the_users_candidates_not_the_count():
