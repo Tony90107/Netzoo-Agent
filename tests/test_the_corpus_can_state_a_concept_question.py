@@ -20,10 +20,6 @@ import pytest
 SCRIPTS_DIR = Path(__file__).parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from netzoo_agent_core.contracts.outcomes import RequestedOutcome  # noqa: E402
-from netzoo_agent_core.routing.outcome_matching import (  # noqa: E402
-    match_requested_outcome,
-)
 
 CORPUS = json.loads(
     (Path(__file__).parents[1] / "tests" / "routing_scenarios.json").read_text(
@@ -54,13 +50,6 @@ class TestEveryConceptCase:
         """Without this the case passes by accident on an empty match."""
         assert case["expected"]["forbidden_actions"]
 
-    def test_states_no_data_the_user_already_holds(self, case):
-        """Anything that reads as held input makes it a workflow request."""
-        from netzoo_agent_core.interpretation.request_integrity import (
-            confirmed_current_inputs,
-        )
-
-        assert not confirmed_current_inputs(case["prompt"]), case["id"]
 
     def test_claims_no_answer_the_evaluator_cannot_score(self, case):
         """A not_applicable decision is out of scope for answer scoring.
@@ -71,18 +60,3 @@ class TestEveryConceptCase:
         assert not case["expected"].get("answer_required")
         assert not case["expected"].get("answer_forbidden")
 
-    @pytest.mark.parametrize("operation", ["explain", "unknown"])
-    def test_the_stated_answer_is_the_one_the_matcher_gives(self, case, operation):
-        """The corpus must not assert an outcome the contract disagrees with."""
-        outcome = RequestedOutcome(
-            operation=operation,
-            artifact_type=case["expected"]["artifact_type"],
-            granularity=case["expected"]["granularity"],
-            input_artifacts=case["expected"]["input_artifacts"],
-            entity_types=case["expected"]["entity_types"],
-        )
-
-        match = match_requested_outcome(outcome)
-
-        assert match.status == case["expected"]["status"]
-        assert list(match.matched_actions) == case["expected"]["actions"]

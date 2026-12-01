@@ -17,15 +17,15 @@ from types import MappingProxyType
 from typing import Callable, Mapping
 
 import porcupine_io
-from workflow_registry import ACTION_DEFINITIONS, RUN_ACTIONS, resolve_conditional_output
+from workflow_registry import ACTION_DEFINITIONS, RUN_ACTIONS
 
-from .data import bonobo, cobra, dragon, giraffe, inspection, lioness_dragon, otter, sambar
+from .data import bonobo, cobra, dragon, giraffe, inspection, lioness_dragon, otter
 from .method_names import LIONESS_FAMILY, UNREGISTERED, method_names, named_workflows, setting_names
 from .runtime_constraints import runtime_control_constraints
 
 __all__ = [
     "LIONESS_FAMILY", "UNREGISTERED", "SettingLimit", "StatedSetting", "WorkflowConditions", "all_conditions",
-    "boolean_value", "combination_issues", "contract_forbids", "control_boolean_value", "conditions_for", "data_issue",
+    "boolean_value", "control_boolean_value", "conditions_for",
     "enum_value", "method_names",
     "named_workflows", "setting_issue", "setting_unresolved",
     "setting_names", "stated_numbers", "unpassed_setting",
@@ -290,18 +290,6 @@ def unpassed_setting(reason: str) -> tuple[str, str] | None:
     return (found["workflow"], found["words"]) if found else None
 
 
-def contract_forbids(conditions: WorkflowConditions, setting: StatedSetting) -> bool:
-    """Whether the workflow's own numeric control is given a number its contract's range forbids -- the method cannot
-    run so (OTTER's lam is in [0, 1]; "lam set to 1.5"). A value the contract allows but this runtime cannot honour
-    (OTTER's computing=gpu), words naming no allowed choice (C40's genes_axis, asked or read again, never forbidden),
-    and a setting it has no control for are not forbidden by its contract."""
-    if setting.name == UNREGISTERED:
-        return False
-    limit = conditions.settings.get(setting.name.split(".", 1)[-1])
-    return (limit is not None and limit.wired and limit.control_type in ("number", "integer")
-            and setting_issue(conditions, setting) is not None)
-
-
 def setting_unresolved(conditions: WorkflowConditions, setting: StatedSetting) -> str | None:
     """Words naming a supported control whose value they do not settle -- asked, never a violation or the default.
 
@@ -326,114 +314,4 @@ def setting_unresolved(conditions: WorkflowConditions, setting: StatedSetting) -
             return f'{conditions.workflow}\'s {limit.name} value "{value}" does not settle one allowed choice'
     return None
 
-
-def data_issue(conditions: WorkflowConditions, samples: int | None, features: int | None,
-               single_features: int | None = None) -> str | None:
-    """Why the workflow cannot take data of this size, or None when it can or the request does not say.
-
-    A count the request does not state is never assumed. A partial feature count is a lower bound, and the size
-    only grows with it, so a cap it already exceeds is exceeded. A relation between counts (phase 4a) is judged only
-    on `single_features` -- the request states exactly one feature count -- so it is never a sum over data types.
-    """
-    if samples is not None and conditions.min_samples is not None and samples < conditions.min_samples:
-        return f"{conditions.workflow} needs at least {conditions.min_samples} samples; the request has {samples}"
-    if (samples is not None and single_features is not None and conditions.relation is not None
-            and (problem := conditions.relation(single_features, samples)) is not None):
-        return f"{problem}; the request has {single_features:,} genes and {samples:,} samples"
-    if samples and features and conditions.max_values is not None and conditions.size is not None:
-        size = conditions.size(samples, features)
-        if size > conditions.max_values:
-            return (f"{conditions.workflow} writes at most {conditions.max_values:,} values "
-                    f"({conditions.size_formula}); {features:,} features and {samples:,} samples give {size:,}")
-    return None
-
-
-def combination_issues(conditions: WorkflowConditions, settings: list[StatedSetting],
-                       samples: int | None = None) -> list[str]:
-    """Why the settings cannot be used together, from the rules the executors apply (M2; was M1's open item).
-
-    DRAGON and LIONESS-DRAGON take both lambdas or neither; SAMBAR needs kmin <= kmax and, clustering, at least
-    kmax samples; BONOBO with sparsify needs delta above 0 and below 1/3; and no combination the registry marks
-    invalid among its conditional outputs (BONOBO's save_pvals without sparsify). A value the words do not state is
-    never judged; a setting the words name without a value is taken as stated (sparsify). A lambda named without a
-    number is DRAGON's estimate, its contract's empty value, not a manual one (ROUND-12 C17: "the transcript layer's
-    shrinkage is fixed at 0.3, while the metabolite layer's shrinkage is estimated from the data" sets one alone).
-    """
-    stated = {item.name.split(".", 1)[1]: item for item in settings
-              if item.name != UNREGISTERED and item.name.split(".", 1)[1] in conditions.settings}
-
-    def number(name: str) -> float | None:
-        values = list(dict.fromkeys(stated_numbers(stated[name].value))) if name in stated else []
-        return values[0] if len(values) == 1 else None
-
-    def enabled(name: str) -> bool | None:
-        if name not in stated:
-            return conditions.settings[name].default
-        # A bare request to sparsify/cluster enables it; an explicit false must not.
-        return control_boolean_value(conditions.settings[name], stated[name].value, stated[name].quote)
-
-    found = []
-    if {"lambda1", "lambda2"} <= set(conditions.settings) and stated.keys() & {"lambda1", "lambda2"}:
-        manual = {name: stated[name] for name in ("lambda1", "lambda2")
-                  if name in stated and stated_numbers(stated[name].value)}
-        if error := dragon.lambda_pair_error(manual.get("lambda1"), manual.get("lambda2")):
-            found.append(f"{conditions.workflow}: {error.rstrip('.')}")
-    if conditions.action == "run_sambar":
-        kmin, kmax = number("kmin"), number("kmax")
-        if kmin is not None or kmax is not None:
-            chosen = {"kmin": int(kmin) if kmin is not None else conditions.settings["kmin"].default,
-                      "kmax": int(kmax) if kmax is not None else conditions.settings["kmax"].default}
-            found += [f"SAMBAR: {error}" for error in sambar._parameter_errors(chosen) if "greater than or equal" in error]
-        if (enabled("cluster") is True and kmax is not None and samples is not None
-                and (error := sambar.kmax_sample_error(int(kmax), samples))):
-            found.append(f"SAMBAR: {error}")
-    if conditions.action == "run_porcupine":
-        low, high = number("min_pathway_size"), number("max_pathway_size")
-        if low is not None and high is not None and high < low:
-            found.append("PORCUPINE: max_pathway_size must be greater than or equal to min_pathway_size")
-    if conditions.action == "run_bonobo" and enabled("sparsify") is True and (delta := number("delta")) is not None:
-        if error := bonobo.bonobo_delta(delta, True)[1]:
-            found.append(f"BONOBO: {error.split(':')[0]}")
-    if error := _invalid_output(conditions, stated):
-        found.append(f"{conditions.workflow}: {error}")
-    return found
-
-
-def _invalid_output(conditions: WorkflowConditions, stated: dict[str, StatedSetting]) -> str | None:
-    """The registry's reason when the stated values pick a conditional output it marks invalid -- the rule the
-    executor applies before it runs (`execution_bonobo`: `resolve_conditional_output`, BONOBO_PVALUES_REQUIRE_SPARSIFY).
-
-    Round m3 K05 ("keep save_pvals=true but set sparsify=false"): the request-level settings were read and each was
-    legal alone, so the methods question was answered as if BONOBO could run so. Judged only when the request states one
-    of the controls the rules govern and the words settle each one it states; the others keep their defaults.
-    """
-    definition = ACTION_DEFINITIONS.get(conditions.action)
-    capability = getattr(definition, "output_capability", None)
-    rules = tuple(getattr(capability, "conditional_outputs", ()) or ())
-    governed = [name for name in dict.fromkeys(name for rule in rules for name in rule.when)
-                if name in conditions.settings]
-    if not governed or not stated.keys() & set(governed):
-        return None
-    values = {}
-    for name in governed:
-        limit, said = conditions.settings[name], stated.get(name)
-        if said is None:
-            values[name] = limit.default
-            continue
-        if limit.control_type == "boolean":
-            value = control_boolean_value(limit, said.value, said.quote)
-        elif limit.control_type == "enum":
-            value = enum_value(limit, said.value)
-        elif limit.control_type in ("number", "integer"):
-            numbers = list(dict.fromkeys(stated_numbers(said.value)))
-            value = numbers[0] if len(numbers) == 1 else None
-        else:
-            value = None
-        if value is None:
-            return None  # words that do not settle a value are never judged
-        values[name] = value
-    rule = resolve_conditional_output(conditions.action, values, registry=ACTION_DEFINITIONS)
-    if rule is None or getattr(rule, "valid", True):
-        return None
-    return re.sub(r"^invalid:\s*", "", rule.semantics).rstrip(".")
 

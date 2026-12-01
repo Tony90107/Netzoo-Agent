@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from langchain_core.messages import HumanMessage  # noqa: E402
 
 from netzoo_agent_core.contracts import TaskDecision  # noqa: E402
-from netzoo_agent_core.graph.lean_call import LEAN_FLAG, classify_lean, lean_applies  # noqa: E402
+from netzoo_agent_core.graph.lean_call import classify_lean  # noqa: E402
 from netzoo_agent_core.interpretation.lean_view import lean_view, with_lean_notes  # noqa: E402
 from netzoo_agent_core.interpretation.request_requirements import read_request_requirements  # noqa: E402
 
@@ -50,7 +50,7 @@ class Recorder:
 
 def run(task, raw, wanted=None, **state):
     context = SimpleNamespace(recorder=Recorder(), router_model_name="openai/gpt-4o-mini", router_max_tokens=1200,
-                              lean_client=FakeClient(raw, wanted=wanted))
+                              lean_client=FakeClient(raw, wanted=wanted), lean_retry_seconds=0)
     result = classify_lean(context, {"messages": [HumanMessage(content=task)], "run_id": "r", **state}, task)
     return result, context
 
@@ -125,7 +125,8 @@ def test_a_lean_question_in_another_language_becomes_the_next_prompt():
     plan = WorkflowPlan(workflow="NO-TOOL", objective="Ask the lean question.", decision=result["decision"],
                         status="respond_only")
     prompt = build_next_turn_prompt({"plan": plan.model_dump(), "semantic_goal": {}})
-    assert prompt.kind == "clarify_outcome" and prompt.question.startswith("原始表現矩陣找得回來嗎？")
+    # 2026-11-30: a lean question allows a picked workflow to continue (no "clarify_outcome" text for a model)
+    assert prompt.kind == "completed" and prompt.question.startswith("原始表現矩陣找得回來嗎？")
 
 
 def test_ask_decline_and_explain_select_nothing_and_reply_from_the_call():
@@ -175,22 +176,15 @@ def test_a_follow_up_needs_its_own_doubt_to_ask_again():
         decision.core.evidence["lean"]["rules"])
 
 
-def test_a_failed_call_leaves_the_turn_to_the_old_path():
+def test_a_failed_call_is_tried_again_then_answered_as_unread_never_by_the_old_path():
+    # Repair 4.1 (2026-11-30): before, the older routing path answered the turn instead.
     result, context = run("Run PANDA.", RuntimeError("provider down"))
-    assert result is None and context.recorder.events[0][0] == "lean.failed"
-
-
-def test_the_flag_and_the_old_path_inputs(monkeypatch):
-    monkeypatch.delenv(LEAN_FLAG, raising=False)
-    assert lean_applies({}, "Run PANDA.")  # on by default, as the app ships (switches, 2026-11-30)
-    monkeypatch.setenv(LEAN_FLAG, "off")
-    assert not lean_applies({}, "Run PANDA.")
-    monkeypatch.setenv(LEAN_FLAG, "on")
-    assert lean_applies({}, "Run PANDA.")
-    assert not lean_applies({"workflow_continuation": {"action": "run_panda"}}, "/execute")
-    assert not lean_applies({"method_comparison": {"x": 1}}, "Compare them.")
-    assert not lean_applies({}, "CONFIRMED_OUTCOME_ACTION=run_panda")
-    assert not lean_applies({}, "PREVIOUS_ACTION=run_panda. Continue the recommended workflow.")
+    failed = [payload for event, payload in context.recorder.events if event == "lean.failed"]
+    assert [payload["attempt"] for payload in failed] == [1, 2]
+    decision = TaskDecision.model_validate(result["decision"])
+    assert decision.action == "no_tool" and not decision.should_execute and decision.core.kind == "UNCHECKED"
+    shown = lean_view(decision.core, lambda text, kind: {"messages": [SimpleNamespace(content=text)], "reply_kind": kind})
+    assert shown["reply_kind"] == "unchecked" and "nothing was chosen or run" in shown["messages"][0].content
 
 
 def test_a_do_reply_gets_its_plan_details():

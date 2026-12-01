@@ -11,26 +11,16 @@ is matched as before, without SCORPION. Naming SCORPION states single cells; pse
 from __future__ import annotations
 
 import re
-from typing import Literal, Mapping, TypeVar
+from typing import Literal, TypeVar
 
-from workflow_registry import ACTION_DEFINITIONS, SINGLE_CELL_ACTIONS, SINGLE_CELL_WITNESS
+from workflow_registry import SINGLE_CELL_ACTIONS, SINGLE_CELL_WITNESS
 
-__all__ = [
-    "BULK_EXPRESSION_ACTIONS", "SINGLE_CELL_ACTIONS", "excluded_actions", "data_unit_of", "scoped_capabilities",
+__all__ = [ "SINGLE_CELL_ACTIONS", "data_unit_of",
     "single_cell_request",
 ]
 
 T = TypeVar("T")
 
-_EXPRESSION_FIELDS = frozenset({"expression_file", "omics_layer_1", "omics_layer_2"})
-#: Run workflows that read a bulk expression (or continuous omics) matrix.
-BULK_EXPRESSION_ACTIONS = frozenset(
-    action for action, definition in ACTION_DEFINITIONS.items()
-    if definition.run and action not in SINGLE_CELL_ACTIONS and _EXPRESSION_FIELDS & {
-        *definition.required_inputs, *definition.optional_inputs,
-        *(name for group in definition.required_input_groups for name in group),
-    }
-)
 _SINGLE_CELL = re.compile(SINGLE_CELL_WITNESS, re.I)
 # Cells summed per donor or state are bulk samples; a negated mention says the data are not single cells.
 _PSEUDO_BULK = re.compile(r"pseudo[- ]?bulk|偽\s*bulk|擬\s*bulk|summed\s+(?:the\s+)?cells|aggregated\s+(?:the\s+)?cells", re.I)
@@ -56,18 +46,3 @@ def data_unit_of(task: str) -> Literal["single_cells", "bulk_samples"]:
     return "single_cells" if single_cell_request(task) else "bulk_samples"
 
 
-def excluded_actions(task: str) -> frozenset[str]:
-    """The run actions the request's data unit leaves out of the registry match."""
-    return BULK_EXPRESSION_ACTIONS if single_cell_request(task) else SINGLE_CELL_ACTIONS
-
-
-def scoped_capabilities(task: str, capabilities: Mapping[str, T]) -> dict[str, T]:
-    """The capabilities the request's data unit admits (see the module docstring).
-
-    `capabilities` is normally the registry's `OUTPUT_CAPABILITIES`, whose iteration already leaves the
-    single-cell workflows out; a single-cell request adds them back with `including`.
-    """
-    excluded = excluded_actions(task)
-    if single_cell_request(task) and hasattr(capabilities, "including"):
-        capabilities = capabilities.including(SINGLE_CELL_ACTIONS)
-    return {action: capability for action, capability in capabilities.items() if action not in excluded}

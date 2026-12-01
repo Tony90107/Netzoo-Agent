@@ -33,12 +33,6 @@ from netzoo_agent_core.contracts.outcomes import (  # noqa: E402
     SemanticInterpretation, SemanticPatch,
 )
 from netzoo_agent_core.contracts.repair_scope import permitted_fields  # noqa: E402
-from netzoo_agent_core.interpretation.outcome_validation import (  # noqa: E402
-    validate_outcome_hypotheses,
-)
-from netzoo_agent_core.interpretation.semantic_patch import (  # noqa: E402
-    apply_semantic_patch,
-)
 
 TASK = "Infer a per-sample miRNA regulatory network from my expression matrix"
 
@@ -97,24 +91,6 @@ def rewriting_patch() -> SemanticPatch:
 # rule that raises it examined the evidence list and no outcome field at all.
 
 
-def test_a_rejection_naming_only_missing_evidence_licenses_no_outcome_field():
-    issues = validate_outcome_hypotheses(TASK, proposal().outcome_hypotheses).issues
-
-    assert issues and all(".missing_evidence:" in issue for issue in issues)
-    assert permitted_fields(issues) == frozenset()
-
-
-def test_a_rejection_about_the_outcome_licenses_the_fields_its_rule_read():
-    """Those rules do say a value is wrong, so the review must stay free to fix it."""
-    item = proposal()
-    item.outcome_hypotheses[0].outcome.granularity = "not_applicable"
-
-    issues = validate_outcome_hypotheses(TASK, item.outcome_hypotheses).issues
-
-    assert any(".artifact_granularity:" in issue for issue in issues)
-    assert permitted_fields(issues) >= {"granularity", "artifact_type"}
-
-
 def test_an_empty_rejection_licenses_nothing_either():
     """Nothing was asked, so nothing licenses suppressing anything."""
     assert permitted_fields(()) == frozenset()
@@ -123,92 +99,3 @@ def test_an_empty_rejection_licenses_nothing_either():
 # --- what the merge does with it ---------------------------------------------
 
 
-def test_the_citations_are_applied_and_the_rewrite_is_not():
-    merged, _ = apply_semantic_patch(proposal(), rewriting_patch(), permitted_fields=frozenset())
-    outcome = merged.outcome_hypotheses[0].outcome
-
-    # The reading the first pass gave, untouched.
-    assert outcome.entity_types == []
-    assert outcome.granularity == "sample_specific"
-    assert outcome.artifact_type == "regulatory_network"
-    # And the entries it was actually asked for.
-    assert {(item.dimension, item.value) for item in merged.outcome_hypotheses[0].evidence} == {
-        ("operation", "infer"), ("regulator_type", "mirna"), ("target_type", "gene"),
-    }
-
-
-def test_the_same_patch_still_changes_the_outcome_when_the_rejection_was_not_citation_only():
-    """The scope limit. Without it this would block corrections that were asked for."""
-    merged, _ = apply_semantic_patch(proposal(), rewriting_patch())
-    outcome = merged.outcome_hypotheses[0].outcome
-
-    assert outcome.entity_types == ["sample"]
-    assert outcome.granularity == "aggregate"
-    assert outcome.artifact_type == "coexpression_network"
-
-
-def test_suppressing_the_rewrite_is_what_removes_the_role_entity_rejection():
-    """The mechanism the live result attributes its effect to, checked directly.
-
-    `role_entity` fires because a regulatory network's entities must be its
-    roles, and the review added `sample`. Dropping the override is what makes
-    the merged reading valid; keeping it is what made 38 of 36 trials' attempt-2
-    rejections that code.
-    """
-    from netzoo_agent_core.contracts.artifact_semantics import outcome_consistency_issues
-
-    rewritten, _ = apply_semantic_patch(proposal(), rewriting_patch())
-    citations, _ = apply_semantic_patch(proposal(), rewriting_patch(), permitted_fields=frozenset())
-
-    assert outcome_consistency_issues(rewritten.outcome_hypotheses[0].outcome)
-    assert not outcome_consistency_issues(citations.outcome_hypotheses[0].outcome)
-
-
-def test_a_citation_only_repair_ignores_withdrawals_too():
-    """Nothing can have gone stale, so a withdrawal can only undo the repair.
-
-    The outcome is untouched on this path, so every evidence entry still
-    supports a value the outcome asserts. Applying a withdrawal there recreates
-    the `missing_evidence` being repaired -- measured in 8 of 11 residual
-    failures, where the review withdrew exactly the entries attempt 2 then
-    reported missing while adding only the two roles it was asked for.
-    """
-    item = proposal()
-    item.outcome_hypotheses[0].evidence.append(
-        type(item.outcome_hypotheses[0].evidence[0]).model_validate({
-            "dimension": "artifact_type", "value": "regulatory_network",
-            "source": "inferred", "rationale": "The request describes a network.",
-        })
-    )
-    patch = SemanticPatch.model_validate({
-        "hypothesis_index": 0,
-        "evidence_additions": [
-            {"dimension": "regulator_type", "value": "mirna", "source": "inferred",
-             "rationale": "The request names miRNA regulators."},
-        ],
-        # Exactly the shape observed: withdraw the first pass's own valid
-        # entries while adding the roles.
-        "evidence_removals": [
-            {"dimension": "operation", "value": "infer"},
-            {"dimension": "artifact_type", "value": "regulatory_network"},
-        ],
-    })
-
-    kept, _ = apply_semantic_patch(item, patch, permitted_fields=frozenset())
-    dropped, _ = apply_semantic_patch(item, patch)
-
-    kept_pairs = {(e.dimension, e.value) for e in kept.outcome_hypotheses[0].evidence}
-    dropped_pairs = {(e.dimension, e.value) for e in dropped.outcome_hypotheses[0].evidence}
-
-    # Citation-only: the first pass's entries survive and the role is added.
-    assert ("operation", "infer") in kept_pairs
-    assert ("artifact_type", "regulatory_network") in kept_pairs
-    assert ("regulator_type", "mirna") in kept_pairs
-    # Log 164 narrows the scope guard by one case: an entry that is not an
-    # ungrounded explicit quote, for a value the merged outcome still asserts,
-    # withdrawn with no replacement, can only recreate `missing_evidence` -- so
-    # both inferred entries survive here too. Where a withdrawal still
-    # withdraws (a replacement quote, an ungrounded quote, a changed value) is
-    # pinned in test_withdrawal_of_asserted_value.py.
-    assert ("operation", "infer") in dropped_pairs
-    assert ("artifact_type", "regulatory_network") in dropped_pairs

@@ -1,4 +1,4 @@
-"""Acceptance in a real PTY: brief replies, an arrow-key menu, and /details."""
+"""Acceptance in a real PTY: a reply card's arrow-key menu and its typed pick."""
 import os
 import sys
 from pathlib import Path
@@ -43,17 +43,14 @@ def test_brief_reply_arrow_menu_and_details_in_a_real_terminal():
         child.expect("What would you like to accomplish with NetZoo")
         child.send("one TF-gene network for the cohort\r")
         child.expect("TASK='one TF-gene network for the cohort'")
-        # The brief form comes first; the full text is behind /details.
-        child.expect("3 registered methods can build a cohort-level TF-gene regulatory network")
-        child.expect("Full explanation: /details")
-        child.expect("1\\) PANDA")
-        child.expect("2\\) OTTER")
+        # A lean answer about three workflows offers to plan each, picked with the arrow keys (stage 2: the older
+        # tie card's brief form and its CONFIRMED_OUTCOME pick went with the older routing path).
+        child.expect("PANDA, OTTER and GIRAFFE each build one TF-gene network")
+        child.expect("1\\) Plan PANDA")
+        child.expect("2\\) Plan OTTER")
         child.send("\x1b[B")          # down arrow: highlight OTTER
         child.send("\r")
-        child.expect("TASK='CONFIRMED_OUTCOME_ACTION=run_otter")
-        child.expect("Full explanation: /details")
-        child.send("/details\r")
-        child.expect("OTTER")
+        child.expect("TASK='Continue with the OTTER workflow")
         child.send("exit\r")
         child.expect("EXIT=0")
         child.expect(pexpect.EOF)

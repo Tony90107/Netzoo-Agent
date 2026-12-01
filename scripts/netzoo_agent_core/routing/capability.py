@@ -5,50 +5,25 @@ from __future__ import annotations
 from ..acquisition_intent import explicit_acquisition_request
 
 import re
-from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import Literal
 
 from workflow_registry import (
-    ActionName,
-    LOCAL_WORKFLOW_ACTIONS,
     REQUIRED_INPUTS,
 )
 
 from ..contracts import TaskDecision
-from .request_scope import admissible_request_text, operation_scope
+from .request_scope import admissible_request_text
 
 __all__ = [
-    "MIN_TOOL_CONFIDENCE",
     "CONTEXT7_LIBRARY_ALIASES",
     "WORKFLOW_INFORMATION_PATTERNS",
     "is_workflow_information_request",
-    "is_workflow_selection_request",
-    "infer_goal_capabilities",
-    "infer_advisory_capabilities",
-    "inferred_execution_action",
-    "has_direct_execution_intent",
     "has_explicit_execution_request",
     "has_direct_retrieval_request",
     "is_input_preflight_request",
-    "apply_input_preflight_intent",
-    "reconcile_request_mode",
     "requested_operation_kinds",
-    "validate_task_text",
     "normalize_context7_library",
     "enforce_capability_gate",
 ]
-
-
-MIN_TOOL_CONFIDENCE = 0.80
-
-
-@dataclass(frozen=True)
-class _GoalCapabilityMatch:
-    """A recognized goal's registered actions and their semantic relationship."""
-
-    actions: list[str]
-    relationship: Literal["single", "composition", "alternatives"]
 
 
 CONTEXT7_LIBRARY_ALIASES = {
@@ -95,14 +70,6 @@ WORKFLOW_INFORMATION_PATTERNS = (
     r"(?:build|create|make|infer|generate|produce|perform|complete)\b",
 )
 
-
-WORKFLOW_SELECTION_PATTERNS = (
-    r"\b(?:which|what)\s+(?:tools?|workflows?|methods?|pipelines?)\b",
-    r"\b(?:what|which)\s+(?:tools?|workflows?|methods?)\b.{0,80}\b(?:need|use)\b",
-    r"\b(?:what|which)\s+(?:tools?|workflows?|methods?)\b.{0,80}\b(?:should|can)\s+i\s+use\b",
-    r"(?:需要|要|應該用).*?(?:哪些|什麼).{0,20}(?:工具|workflow|方法)",
-    r"(?:哪些|什麼).{0,20}(?:工具|workflow|方法).*?(?:需要|要|應該用)",
-)
 
 _EXPLICIT_ADVICE_INTENT = re.compile(
     r"\b(?:advice|advise|recommend(?:ed|s|ing|ation|ations)?|"
@@ -180,55 +147,6 @@ def is_input_preflight_request(task: str) -> bool:
     )
 
 
-def _explicit_taxon_binding(task: str) -> str | None:
-    """Extract a simple ``taxon=Genus species`` binding for preflight only."""
-    match = re.search(
-        r"\btaxon\s*(?:=|:|：)\s*"
-        r"(?P<taxon>[A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z][A-Za-z0-9_-]*){0,2})"
-        r"(?=\s*(?:$|[^\x00-\x7F]|[\n,，;；。]|(?:expression_file|motif_file|ppi_file|output_file)\s*(?:=|:|：)))",
-        task,
-        flags=re.IGNORECASE,
-    )
-    return match.group("taxon").strip() if match else None
-
-
-def apply_input_preflight_intent(task_decision: TaskDecision, task: str) -> TaskDecision:
-    """Promote an explicit input-preflight request to ``inspect_inputs``.
-
-    This is a deterministic intent repair only.  File parsing, schema checks,
-    gene authority lookup, and execution authorization remain downstream
-    planner/executor responsibilities.
-    """
-    if not is_input_preflight_request(task):
-        return task_decision
-    missing = [
-        field_name
-        for field_name in REQUIRED_INPUTS["inspect_inputs"]
-        if not getattr(task_decision, field_name, None)
-    ]
-    updates = {
-        "action": "inspect_inputs",
-        "in_scope": True,
-        "should_execute": True,
-        "intent_type": "inspect_input",
-        "confidence": max(task_decision.confidence, MIN_TOOL_CONFIDENCE),
-        "reason": "The user explicitly requested input preflight without analysis execution.",
-        "candidate_actions": ["inspect_inputs", "no_tool"],
-        "recommended_actions": ["inspect_inputs"],
-        "matched_actions": ["inspect_inputs"],
-        "alternative_actions": [],
-        "mismatch_dimensions": [],
-        "capability_match_status": "exact",
-        "clarification_question": None,
-        "missing_inputs": missing,
-    }
-    if not task_decision.taxon:
-        taxon = _explicit_taxon_binding(task)
-        if taxon:
-            updates["taxon"] = taxon
-    return task_decision.model_copy(update=updates)
-
-
 def is_workflow_information_request(task: str) -> bool:
     """Return True when the user asks how/what to prepare, not to run now."""
     normalized = task.casefold()
@@ -238,56 +156,9 @@ def is_workflow_information_request(task: str) -> bool:
     )
 
 
-def is_workflow_selection_request(task: str) -> bool:
-    """Return True when the user asks which workflow to use, not how to run it."""
-    return any(
-        re.search(pattern, task, flags=re.IGNORECASE | re.DOTALL)
-        for pattern in WORKFLOW_SELECTION_PATTERNS
-    )
-
-
 def has_explicit_advice_intent(task: str) -> bool:
     """Return True when the user explicitly asks for advice or a recommendation."""
     return _EXPLICIT_ADVICE_INTENT.search(task) is not None
-
-
-def infer_goal_capability_match(task: str) -> _GoalCapabilityMatch:
-    """Return no domain guess; semantic interpretation owns workflow selection."""
-    del task
-    return _GoalCapabilityMatch([], "single")
-
-
-def infer_goal_capabilities(task: str) -> list[str]:
-    """Map a domain goal to the existing local tools without requiring tool names."""
-    return infer_goal_capability_match(task).actions
-
-
-def infer_advisory_capabilities(task: str) -> list[str]:
-    """Keep advisory routing fail-closed until semantic matching is available."""
-    del task
-    return []
-
-
-def inferred_execution_action(task: str) -> str | None:
-    """Return the end-to-end local action that best satisfies a recognized goal."""
-    recommendations = infer_goal_capabilities(task)
-    return recommendations[-1] if recommendations else None
-
-
-def has_direct_execution_intent(task: str) -> bool:
-    """Require an instruction to act; goals phrased as how-to questions stay advisory."""
-    if is_workflow_information_request(task):
-        return False
-    if has_explicit_execution_request(task):
-        return True
-    return bool(
-        re.search(
-            r"((?:請|幫我|替我).{0,24}(?:建立|建構|產生|推論|執行|跑|試跑|測試|檢查|驗證|分析|做)|"
-            r"\b(?:please\s+)?(?:build|create|generate|infer|run|execute|perform|test|dry[- ]?run|inspect|validate|check)\b)",
-            admissible_request_text(task),
-            flags=re.IGNORECASE | re.DOTALL,
-        )
-    )
 
 
 def has_explicit_execution_request(task: str) -> bool:
@@ -337,191 +208,6 @@ def requested_operation_kinds(task: str) -> tuple[str, ...]:
     if explicit_acquisition_request(task) and not is_workflow_information_request(task):
         kinds.append("acquire")
     return tuple(kinds)
-
-
-def reconcile_request_mode(task: str, request_mode: str) -> str:
-    """Preserve explicit execution and classify workflow questions as guidance.
-
-    A command whose whole kind the request also forbids ("Do not execute
-    anything ... Run PANDA") is not promoted; the operation gate would refuse
-    the execution anyway, and the request should be read as guidance.
-    """
-    bans = operation_scope(task).bans
-    wholly_forbidden = {ban.kind for ban in bans if not ban.tools}
-    promotable = [
-        kind for kind in requested_operation_kinds(task)
-        if kind != "inspect" and "any" not in wholly_forbidden and kind not in wholly_forbidden
-    ]
-    if request_mode != "execute" and promotable:
-        return "execute"
-    if request_mode == "unknown" and (
-        is_workflow_selection_request(task)
-        or has_explicit_advice_intent(task)
-    ):
-        return "guidance"
-    return request_mode
-
-
-def validate_task_text(
-    task: str,
-    action: str,
-    *,
-    matched_actions: Sequence[ActionName] = (),
-    model_execution: bool = False,
-) -> str | None:
-    """Return a rejection reason when user text cannot authorize the action.
-
-    Verdict layer step 1: `model_execution` is set only after the final verdict, when both routing readings asked
-    for the work now and the capability check read every result as asked to be produced and credited this one
-    workflow (`graph.router_invocation._with_requested_run`); then no workflow name or command verb is required in
-    the text (r17: "Compute now: ... produce sample-specific gene co-expression networks" was refused BONOBO for
-    want of "bonobo" or "run"). What no registered workflow produces is the capability check's verdict, no longer a
-    word list here (r17 PL9: "the mutation calls for 190 ovarian tumors" read as a request to call variants).
-    """
-    normalized = task.casefold()
-
-    if action in LOCAL_WORKFLOW_ACTIONS and is_workflow_information_request(task):
-        return (
-            "The user is asking for workflow requirements or usage information, "
-            "not authorizing local tool execution."
-        )
-
-    semantic_execution = (
-        (model_execution or has_direct_execution_intent(task)) and action in matched_actions
-    )
-
-    if action == "run_panda" and "panda" not in normalized and not semantic_execution:
-        return "The task objective must specifically match PANDA before it can run."
-    if action == "run_puma" and "puma" not in normalized and not semantic_execution:
-        return "The task objective must specifically match PUMA before it can run."
-    if (
-        action == "run_lioness_panda"
-        and not all(tool_name in normalized for tool_name in ("lioness", "panda"))
-        and not semantic_execution
-    ):
-        return "The task objective must specifically match LIONESS-PANDA before it can run."
-    if (
-        action == "run_lioness_puma"
-        and not all(tool_name in normalized for tool_name in ("lioness", "puma"))
-        and not semantic_execution
-    ):
-        return (
-            "The task objective must specifically match LIONESS-PUMA before it can run."
-        )
-    if (
-        action == "run_lioness_coexpression"
-        and (
-            "lioness" not in normalized
-            or not re.search(r"(co[- _]?expression|共表現|共同表現)", normalized)
-        )
-        and not semantic_execution
-    ):
-        return "The user must explicitly request LIONESS co-expression."
-    if action == "run_condor":
-        if "condor" not in normalized and not semantic_execution:
-            return (
-                "The task objective must specifically match CONDOR before it can run."
-            )
-        if not semantic_execution and not re.search(
-            r"(run|execute|trial|test|試跑|執行|跑|分析|community|module|社群|模組)",
-            normalized,
-            flags=re.IGNORECASE,
-        ):
-            return "The user must explicitly request CONDOR execution or analysis."
-    if action == "run_cobra" and "cobra" not in normalized and not semantic_execution:
-        return "The user must explicitly request COBRA or covariate-aware co-expression analysis."
-    if action == "run_sambar" and "sambar" not in normalized and not semantic_execution:
-        return "The user must explicitly request SAMBAR or somatic-mutation pathway subtyping."
-    if action == "run_dragon":
-        if "dragon" not in normalized and not semantic_execution:
-            return "The task objective must specifically match DRAGON before it can run."
-        if not semantic_execution and not re.search(
-            r"(run|execute|trial|test|試跑|執行|跑|分析|network|graphical model|partial correlation|multi.?omic|多組學|多體學)",
-            normalized,
-            flags=re.IGNORECASE,
-        ):
-            return "The user must explicitly request DRAGON execution or analysis."
-    if action == "run_lioness_dragon":
-        if not semantic_execution and not ("dragon" in normalized and "lioness" in normalized):
-            return "The task objective must specifically match LIONESS-DRAGON before it can run."
-        if not semantic_execution and not re.search(
-            r"(run|execute|trial|test|試跑|執行|跑|分析|network|partial correlation|multi.?omic|多組學|多體學|sample|樣本)",
-            normalized,
-            flags=re.IGNORECASE,
-        ):
-            return "The user must explicitly request LIONESS-DRAGON execution or analysis."
-    if action == "run_otter":
-        if "otter" not in normalized and not semantic_execution:
-            return "The task objective must specifically match OTTER before it can run."
-        if not semantic_execution and not re.search(
-            r"(run|execute|trial|test|試跑|執行|跑|分析|regulatory|relaxed.?graph|調控|推論)",
-            normalized,
-            flags=re.IGNORECASE,
-        ):
-            return "The user must explicitly request OTTER execution or analysis."
-    if action == "run_giraffe":
-        if "giraffe" not in normalized and not semantic_execution:
-            return "The task objective must specifically match netZooPy GIRAFFE before it can run."
-        if not semantic_execution and not re.search(
-            r"(run|execute|trial|test|試跑|執行|跑|分析|regulatory|tfa|調控|推論)",
-            normalized,
-            flags=re.IGNORECASE,
-        ):
-            return "The user must explicitly request netZooPy GIRAFFE execution or analysis."
-    if action == "run_bonobo":
-        if "bonobo" not in normalized and not semantic_execution:
-            return "The task objective must specifically match BONOBO before it can run."
-        if not semantic_execution and not re.search(
-            r"(run|execute|trial|test|試跑|執行|跑|分析|co.?expression|共表現|共同表現|sample.?specific|個體|樣本)",
-            normalized,
-            flags=re.IGNORECASE,
-        ):
-            return "The user must explicitly request BONOBO execution or sample-specific co-expression analysis."
-    if action == "inspect_otter_inputs" and "otter" not in normalized:
-        return "The user must explicitly name OTTER before inspecting its input."
-    if action == "inspect_giraffe_inputs" and "giraffe" not in normalized:
-        return "The user must explicitly name netZooPy GIRAFFE before inspecting its input."
-    if action == "inspect_bonobo_inputs" and "bonobo" not in normalized:
-        return "The user must explicitly name BONOBO before inspecting its input."
-    if action == "inspect_condor_inputs" and "condor" not in normalized:
-        return "The user must explicitly name CONDOR before inspecting its input."
-    if action == "inspect_inputs" and not any(
-        tool_name in normalized for tool_name in ("panda", "puma")
-    ):
-        return "The user must explicitly name PANDA or PUMA before inspecting inputs."
-    if action == "convert_expression" and not re.search(
-        r"(co[- _]?expression|correlation matrix|共表現|共同表現|相關矩陣)",
-        normalized,
-        flags=re.IGNORECASE,
-    ):
-        return "The user must explicitly request a co-expression or correlation matrix."
-    if action == "build_priors" and not re.search(
-        r"(sponge|prior|先驗)", normalized, flags=re.IGNORECASE,
-    ):
-        return "The user must explicitly request motif and PPI priors (SPONGE)."
-    if action == "normalize_expression" and not re.search(
-        r"(normali[sz]|snail|qsmooth|smooth[- _]?quantile|quantile normali|\brle\b|\btmm\b|\b[fr]pkm\b|deseq2|edger"
-        r"|preprocesscore"
-        r"|標準化|正規化|常態化)",
-        normalized,
-        flags=re.IGNORECASE,
-    ):
-        return "The user must explicitly request expression normalization (SNAIL / PySNAIL)."
-    if action == "format_expression" and not re.search(
-        r"(format|reformat|transpose|整理|格式|轉置|row|column|列|欄)",
-        normalized,
-        flags=re.IGNORECASE,
-    ):
-        return (
-            "The user must explicitly request expression formatting or reorientation."
-        )
-    if action == "web_search" and not re.search(
-        r"(web|search|搜尋|查網路|上網|最新|目前|current|latest|literature|文獻)",
-        normalized,
-        flags=re.IGNORECASE,
-    ):
-        return "The user must explicitly request a search or current information."
-    return None
 
 
 def normalize_context7_library(library_name: str | None) -> str | None:

@@ -95,7 +95,8 @@ def _first_request(payload: dict, meta: dict | None = None) -> str:
 
     The sidecar keeps the first request once it is known; the checkpoint keeps
     only the newest turns and stores replies in the machine's own form, so a
-    stored marker (`PREVIOUS_ACTION=…`) is never shown as a title.
+    picked workflow's turn ("Continue with the X workflow.", or an older session's `PREVIOUS_ACTION=…`) is never
+    shown as a title.
     """
     if meta and meta.get("first_request"):
         return str(meta["first_request"])[:160]

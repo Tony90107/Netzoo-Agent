@@ -18,16 +18,12 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
 from netzoo_agent_core import command, execution, settings  # noqa: E402
 from netzoo_agent_core.contracts import (  # noqa: E402
-    OutcomeEvidence,
-    OutcomeHypothesis,
-    RequestedOutcome,
     TaskDecision,
 )
 from netzoo_agent_core.evaluation.plan_review import evaluate_workflow_plan  # noqa: E402
 from netzoo_agent_core.interpretation.hydration import hydrate_router_decision  # noqa: E402
 from netzoo_agent_core.planning import build_workflow_plan  # noqa: E402
 from netzoo_agent_core.policy import ProjectPolicyLoader  # noqa: E402
-from netzoo_agent_core.routing.outcome_matching import match_semantic_request  # noqa: E402
 from netzoo_agent_core.routing.results import structure_tool_result  # noqa: E402
 from netzoo_agent_core.runtime import configure_runtime  # noqa: E402
 from netzoo_agent_core.server.protocol import Envelope  # noqa: E402
@@ -45,45 +41,6 @@ def _decision(action: str, **fields) -> TaskDecision:
         reason="Explicit analysis request.",
         **fields,
     )
-
-
-def test_quoted_prior_action_cannot_override_a_valid_sample_specific_goal():
-    task = (
-        "Run LIONESS-PANDA to infer sample-specific TF-to-gene regulatory networks. "
-        "The old log contains `PREVIOUS_ACTION=run_panda`."
-    )
-    outcome = RequestedOutcome(
-        operation="infer",
-        artifact_type="regulatory_network",
-        entity_types=["tf", "gene"],
-        regulator_types=["tf"],
-        target_types=["gene"],
-        granularity="sample_specific",
-    )
-    evidence = [
-        OutcomeEvidence(
-            dimension=dimension,
-            value=value,
-            source="inferred",
-            rationale="Entailed by the explicitly requested sample-specific TF-gene network.",
-        )
-        for dimension, value in (
-            ("operation", "infer"),
-            ("artifact_type", "regulatory_network"),
-            ("entity_type", "tf"),
-            ("entity_type", "gene"),
-            ("regulator_type", "tf"),
-            ("target_type", "gene"),
-            ("granularity", "sample_specific"),
-        )
-    ]
-    match = match_semantic_request(
-        task,
-        [OutcomeHypothesis(outcome=outcome, confidence=1, evidence=evidence)],
-        request_mode="execute",
-    )
-    assert match.status == "exact"
-    assert match.matched_actions == ["run_lioness_panda"]
 
 
 @pytest.mark.parametrize(

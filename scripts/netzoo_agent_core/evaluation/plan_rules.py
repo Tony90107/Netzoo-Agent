@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-import re
 
 from ..data.bundles import MULTI_FILE_ACTIONS
 from ..contracts import (
@@ -49,9 +48,6 @@ def _evidence_contract_failures(
     InputConfirmation (repair phase 3); a file the user approved from the ones a
     plan showed is selected with that value, though no text repeats the path."""
     failures: list[str] = []
-    selected_fields = set(
-        re.findall(r"SELECTED_FIELD=([a-z_]+)", user_task, flags=re.IGNORECASE)
-    )
     approved = (dict(confirmation.get("inputs") or {}) if confirmation and confirmation.get("approved") else {})
     approved_selected = {name: approved[name] for name in (confirmation or {}).get("selected") or [] if name in approved}
     demo_allowed = _is_demo_request(
@@ -71,14 +67,11 @@ def _evidence_contract_failures(
                     f"{item.field} is marked provided but its value is not in the user request"
                 )
         elif item.status == "selected":
-            if approved_selected.get(item.field) == str(item.value):
-                continue  # the user approved this very file (the engine's confirmation, never the user's words)
-            if item.field not in selected_fields or not _path_literal_in_task(
-                item.value,
-                user_task,
-            ):
+            # Only the user's own pick, recorded by the engine (InputConfirmation.selected), is a selection; stage 2
+            # removed the SELECTED_FIELD text markers the older routing path wrote.
+            if approved_selected.get(item.field) != str(item.value):
                 failures.append(
-                    f"{item.field} is marked selected without a matching selection marker"
+                    f"{item.field} is marked selected without the user's recorded selection"
                 )
         elif item.status == "demo_bundle":
             if not item.value or not demo_allowed:

@@ -20,7 +20,6 @@ INTERACTION_EXPORTS = [
     "_candidate_selection",
     "parse_clarification_assignments",
     "clarification_continuation",
-    "resolve_clarification",
     "clarification_prompt",
     "preference_confirmation_prompt",
     "preference_continuation",

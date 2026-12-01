@@ -19,7 +19,6 @@ from netzoo_agent_core.contracts import TaskDecision  # noqa: E402
 from netzoo_agent_core.contracts.capability_check import CapabilityCheck, CheckedRequirement  # noqa: E402
 from netzoo_agent_core.contracts.core_decision import ClarifyNeed, CoreDecision  # noqa: E402
 from netzoo_agent_core.interpretation.clarify_goal import clarify_reply, named_comparison  # noqa: E402
-from netzoo_agent_core.interpretation.core_decision import decide_core  # noqa: E402
 from netzoo_agent_core.interpretation.goal_evidence import method_choice  # noqa: E402
 
 COMPARE = "What is the difference between PANDA and LIONESS-PANDA? I only need a simple comparison."
@@ -37,14 +36,6 @@ def _purpose_only(task: str, quote: str) -> tuple[CapabilityCheck, TaskDecision]
 def test_two_methods_named_in_a_purpose_only_goal_are_the_choice_without_an_or():
     check, decision = _purpose_only(COMPARE, COMPARE.split("?")[0] + "?")
     assert method_choice(check, decision, COMPARE) == ["PANDA", "LIONESS-PANDA"]
-
-
-def test_the_turn_still_ends_on_the_goal_but_only_between_the_named_methods():
-    check, decision = _purpose_only(COMPARE, COMPARE.split("?")[0] + "?")
-    core = decide_core(decision, COMPARE)
-    assert core.kind == "CLARIFY" and core.basis == "goal_unclear"
-    assert core.clarify.candidates == ["PANDA", "LIONESS-PANDA"]
-    assert "aggregate or sample-specific" in core.clarify.question
 
 
 def test_a_method_used_as_the_input_source_is_not_a_choice():
@@ -114,16 +105,6 @@ def test_the_card_headline_names_the_comparison():
 # -- methods that give the same result: told apart by how they fit it (2026-11-16) ---------------------------------
 
 
-def test_two_methods_with_the_same_result_are_the_choice_in_a_purpose_only_goal():
-    quote = "PANDA or OTTER: which one should I use?"
-    check, decision = _purpose_only(quote, quote)
-    assert method_choice(check, decision, quote) == ["PANDA", "OTTER"]
-    core = decide_core(decision, quote)
-    assert core.clarify.candidates == ["PANDA", "OTTER"]
-    assert core.clarify.question.startswith("Both fit; to choose, tell me:")
-    assert "(yes → OTTER)" in core.clarify.question and "(yes → PANDA)" in core.clarify.question
-
-
 def test_the_same_result_set_against_each_other_with_or_is_a_choice_in_any_reading():
     """Live 2026-11-16: the same words were read purpose_only twice and method_named once (a result row, a full gap).
     The "or" sets the two methods against each other whatever the reading."""
@@ -133,65 +114,6 @@ def test_the_same_result_set_against_each_other_with_or_is_a_choice_in_any_readi
     decision = TaskDecision(action="no_tool", in_scope=True, should_execute=False, confidence=0.9, reason="read",
                             capability_check=check)
     assert method_choice(check, decision, quote) == ["PANDA", "OTTER"]
-
-
-def test_the_comparison_says_how_each_method_works():
-    from netzoo_agent_core.interpretation.core_decision import _choice_question
-
-    quote = "PANDA or OTTER: which one should I use?"
-    core = _clarify(["PANDA", "OTTER"], quote, question=_choice_question(["run_panda", "run_otter"]))
-    reply = clarify_reply(core, quote)
-    assert "- PANDA: One weighted TF-to-gene regulatory network" in reply
-    assert "How it works: Message passing iteratively reconciles a regulator-target prior" in reply
-    assert "How it works: OTTER optimizes a TF-gene matrix W" in reply
-    assert "To pick one for your study: Both fit; to choose, tell me: (1) Is the network large enough" in reply
-    assert "Which of these results" not in reply
-
-
-def test_three_methods_are_asked_by_the_conditions_the_tie_replies_use():
-    from netzoo_agent_core.interpretation.core_decision import _choice_question
-
-    question = _choice_question(["run_panda", "run_otter", "run_giraffe"])
-    assert question.startswith("These all fit; to choose, tell me:")
-    assert "(yes → GIRAFFE)" in question and "If none of these applies: PANDA." in question
-
-
-@pytest.mark.parametrize("actions, expected", [
-    (["run_panda", "run_lioness_panda"], "Should the result be aggregate or sample-specific?"),
-    (["run_cobra", "run_condor"], "Which of these results do you want?"),
-])
-def test_scale_comes_first_and_unrelated_results_are_asked_as_results(actions, expected):
-    from netzoo_agent_core.interpretation.core_decision import _choice_question
-
-    assert _choice_question(actions) == expected
-
-
-@pytest.mark.parametrize("actions", [
-    ["run_dragon", "run_puma"], ["run_panda", "run_cobra"], ["run_cobra", "run_bonobo"],
-    ["run_bonobo", "run_lioness_panda"], ["run_condor", "run_sambar"],
-])
-def test_methods_with_different_results_are_never_told_both_fit(actions):
-    """The tie question says "Both fit" and names a default. Asked of DRAGON and PUMA it said "Both fit ... If none of
-    these applies: DRAGON" -- a claim nothing checked. It is only for methods that differ in algorithm alone."""
-    from netzoo_agent_core.interpretation.core_decision import _choice_question
-
-    question = _choice_question(actions)
-    assert question == "Which of these results do you want?"
-    assert "fit" not in question and "If none" not in question
-
-
-def test_a_method_named_goal_with_only_a_question_about_the_methods_is_the_choice():
-    """Live 2026-11-16: "How do PANDA, OTTER and GIRAFFE differ?" was read method_named with one about_methods row
-    and no result row -- the reading goal_unclear treats as the choice between the methods named."""
-    quote = "How do PANDA, OTTER and GIRAFFE differ?"
-    check = CapabilityCheck(goal="method_named", goal_quote=quote, requirements=[
-        CheckedRequirement(quote=quote, kind="about_methods", status="not_checked")])
-    decision = TaskDecision(action="no_tool", in_scope=True, should_execute=False, confidence=0.9, reason="read",
-                            capability_check=check)
-    assert method_choice(check, decision, quote) == ["PANDA", "OTTER", "GIRAFFE"]
-    core = decide_core(decision, quote)
-    assert core.kind == "CLARIFY" and core.clarify.candidates == ["PANDA", "OTTER", "GIRAFFE"]
-    assert core.clarify.question.startswith("These all fit; to choose, tell me:")
 
 
 @pytest.mark.parametrize("quote", [
@@ -211,21 +133,6 @@ def test_a_method_named_run_with_only_context_rows_is_not_a_choice(quote):
 # -- the thesis packages: a bare LIONESS, and single cells against bulk (2026-11-16) -------------------------------
 
 
-@pytest.mark.parametrize("quote, expected", [
-    ("What is the difference between PANDA and LIONESS?", ["PANDA", "LIONESS-PANDA"]),
-    ("How is LIONESS different from SCORPION?", ["LIONESS-PANDA", "SCORPION"]),
-    ("What is the difference between PORCUPINE and LIONESS?", ["PORCUPINE", "LIONESS-PANDA"]),
-    ("Should I go with BONOBO or LIONESS?", ["BONOBO", "LIONESS-COEXPRESSION"]),
-])
-def test_a_bare_lioness_is_the_version_the_other_named_method_points_to(quote, expected):
-    """Live: "PANDA and LIONESS" fell back to all fourteen workflows -- LIONESS names the family, no workflow."""
-    check, decision = _purpose_only(quote, quote)
-    assert method_choice(check, decision, quote) == expected
-    core = decide_core(decision, quote)
-    assert core.clarify.candidates == expected
-    assert clarify_reply(core, quote).startswith(f"How {expected[0]} and {expected[1]} differ:")
-
-
 def test_lioness_is_left_out_when_no_single_version_fits():
     from netzoo_agent_core.interpretation.goal_evidence import compared_workflows
 
@@ -234,21 +141,3 @@ def test_lioness_is_left_out_when_no_single_version_fits():
     assert compared_workflows("SCORPION or LIONESS, with miRNAs in the prior?") == ["SCORPION"]
 
 
-@pytest.mark.parametrize("actions, cells, bulk", [
-    (["run_panda", "run_scorpion"], "SCORPION", "PANDA"),
-    (["run_lioness_panda", "run_scorpion"], "SCORPION", "LIONESS-PANDA"),
-])
-def test_single_cell_against_bulk_is_asked_by_the_data(actions, cells, bulk):
-    """Live: PANDA and SCORPION were asked "aggregate or sample-specific?" -- SCORPION also gives a network per cell
-    group, but what tells them apart is single cells against bulk samples."""
-    from netzoo_agent_core.interpretation.core_decision import _choice_question
-
-    question = _choice_question(actions)
-    assert question == (f"Is your expression data from single cells or from bulk samples? (single cells → {cells}; "
-                        f"bulk samples → {bulk})")
-
-
-def test_a_method_that_takes_networks_is_never_the_bulk_answer():
-    from netzoo_agent_core.interpretation.core_decision import _choice_question
-
-    assert _choice_question(["run_scorpion", "run_porcupine"]) == "Which of these results do you want?"

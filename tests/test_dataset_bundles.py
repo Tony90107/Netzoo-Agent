@@ -10,6 +10,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 import netzoo_agent as agent  # noqa: E402
 from run_approval import approved  # noqa: E402
+from confirmation_helpers import choice_plan  # noqa: E402
 
 
 class DatasetBundlePlanningTests(unittest.TestCase):
@@ -177,26 +178,14 @@ class DatasetBundlePlanningTests(unittest.TestCase):
             str(supplied_mirna),
             target_field="mirna_file",
         )
-        continuation = agent.clarification_continuation(plan, selections)
-        self.assertIn("CARRIED_DISCOVERED_FIELD=expression_file", continuation)
-        self.assertIn("CARRIED_DISCOVERED_FIELD=motif_file", continuation)
-        self.assertIn("CARRIED_DISCOVERED_FIELD=ppi_file", continuation)
-
-        repaired = agent.repair_router_decision(
-            agent.TaskDecision(
-                action="no_tool",
-                in_scope=True,
-                should_execute=False,
-                confidence=0.95,
-                reason="Continue the accepted workflow.",
-            ),
-            continuation,
-        )
+        task = "Continue the trusted workflow using available local data."
         with patch(
             "netzoo_agent_core.planning.evidence.PROJECT_ROOT",
             self.root,
         ):
-            replanned = agent.build_workflow_plan(repaired, continuation)
+            choice, replanned = choice_plan(plan, selections, request=task)
+        # The found files are carried, still to be confirmed (repair 4.2: typed, no CARRIED_DISCOVERED_FIELD text).
+        self.assertEqual(set(choice.carried), {"expression_file", "motif_file", "ppi_file"})
 
         self.assertEqual(replanned.status, "needs_confirmation")
         self.assertEqual(replanned.missing_inputs, [])
@@ -244,40 +233,30 @@ class DatasetBundlePlanningTests(unittest.TestCase):
         self.assertIn("custom", prompt)
         self.assertNotIn("Select input 1 of 4", prompt)
 
-        continuation = agent.bundle_clarification_continuation(plan, "1")
+        # The pick is a typed choice (architecture repair 4.2): the bundle's files become the user's, and the
+        # plan's own decision carries on with no model call.
+        from netzoo_agent_core.cli.clarification import bundle_assignments, input_choice
+        from netzoo_agent_core.graph.confirmed_inputs import classify_confirmation
+
+        task = "Continue the trusted workflow using available local data."
+        assignments = bundle_assignments(plan, "1")
         for field_name, filename in (
             ("expression_file", "expression.tsv"),
             ("motif_file", "prior-puma.tsv"),
             ("ppi_file", "ppi.tsv"),
             ("mirna_file", "mirna.txt"),
         ):
-            self.assertIn(
-                f"{field_name} is {(first / filename).resolve()}", continuation
-            )
-            self.assertIn(f"SELECTED_FIELD={field_name}", continuation)
-            self.assertNotIn(str((second / filename).resolve()), continuation)
+            self.assertEqual(assignments[field_name], str((first / filename).resolve()))
+        with self.assertRaisesRegex(agent.ClarificationInputError, "no complete bundle numbered 3"):
+            bundle_assignments(plan, "3")
 
-        with self.assertRaisesRegex(
-            agent.ClarificationInputError,
-            "no complete bundle numbered 3",
-        ):
-            agent.bundle_clarification_continuation(plan, "3")
-
-        repaired = agent.repair_router_decision(
-            agent.TaskDecision(
-                action="no_tool",
-                in_scope=True,
-                should_execute=False,
-                confidence=0.95,
-                reason="Continue the selected bundle.",
-            ),
-            continuation,
-        )
-        with patch(
-            "netzoo_agent_core.planning.evidence.PROJECT_ROOT",
-            self.root,
-        ):
-            replanned = agent.build_workflow_plan(approved(repaired, continuation, "user_selected"), continuation)
+        choice = input_choice(plan, assignments).model_dump()
+        classified = classify_confirmation(None, {"messages": [agent.HumanMessage(content=task)],
+                                                  "input_confirmation": choice, "token_usage": None})
+        with patch("netzoo_agent_core.planning.evidence.PROJECT_ROOT", self.root):
+            replanned = agent.build_workflow_plan(approved(agent.TaskDecision.model_validate(classified["decision"]), task,
+                                                           "user_selected"), task,
+                                                  input_confirmation=choice)
         self.assertEqual(replanned.status, "ready")
         selected_inputs = {
             item.field: item.status
@@ -287,7 +266,7 @@ class DatasetBundlePlanningTests(unittest.TestCase):
         }
         self.assertEqual(set(selected_inputs.values()), {"selected"})
         self.assertEqual(
-            agent.evaluate_workflow_plan(replanned, continuation).status,
+            agent.evaluate_workflow_plan(replanned, task, input_confirmation=choice).status,
             "approved",
         )
 

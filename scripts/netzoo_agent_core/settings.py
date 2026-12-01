@@ -16,11 +16,6 @@ TOOL_TIMEOUT_SECONDS = DEFAULT_TOOL_TIMEOUT_SECONDS
 MAX_RECOVERY_ATTEMPTS = 1
 TRANSIENT_TRACE_MIN_SECONDS = 0.6
 USER_VISIBLE_OUTPUT_LANGUAGE = "English"
-LIONESS_MODE_QUESTION = (
-    "Which registered LIONESS-compatible workflow should run? Choose one of the "
-    "options below. After selection, the agent will discover and validate remaining "
-    "inputs and request authorization before actual execution."
-)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SESSION_ROOT = PROJECT_ROOT / ".netzoo" / "sessions"
 TOOL_LOG_ROOT = PROJECT_ROOT / ".netzoo" / "logs"
@@ -92,7 +87,7 @@ __all__ = [
     "EXECUTE_TOOLS", "TEST_DATA_MODE", "TRACE_ENABLED", "VERBOSE_OUTPUT", "TRANSIENT_TRACE",
     "PRESENTATION_MODE",
     "TOOL_TIMEOUT_SECONDS", "TRANSIENT_TRACE_MIN_SECONDS",
-    "USER_VISIBLE_OUTPUT_LANGUAGE", "LIONESS_MODE_QUESTION", "PROJECT_ROOT",
+    "USER_VISIBLE_OUTPUT_LANGUAGE", "PROJECT_ROOT",
     "SESSION_ROOT", "TOOL_LOG_ROOT", "TRACE_ROOT", "MEMORY_ROOT",
     "PLANNING_AUDIT_ROOT",
     "PROFILE_ROOT", "EPISODE_ROOT", "TOOL_RAW_MAX_CHARS",

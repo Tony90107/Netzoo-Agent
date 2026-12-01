@@ -16,9 +16,6 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from netzoo_agent_core.contracts import TaskDecision  # noqa: E402
 from netzoo_agent_core.contracts.outcomes import OutcomeHypothesis, RequestedOutcome  # noqa: E402
-from netzoo_agent_core.graph.response_context import validated_workflow_context  # noqa: E402
-from netzoo_agent_core.interpretation.concept_answers import render_outcome_clarification  # noqa: E402
-from netzoo_agent_core.interpretation.verified_guidance import render_verified_guidance  # noqa: E402
 from netzoo_agent_core.policy import ProjectPolicyLoader  # noqa: E402
 
 POLICY = ProjectPolicyLoader(ROOT).load()
@@ -37,30 +34,3 @@ def _decision(status, actions, **fields) -> TaskDecision:
     )
 
 
-def test_a_tie_reply_leaves_out_non_english_model_text_and_keeps_the_rest():
-    decision = _decision("ambiguous", {"hypothesis_actions": ["run_panda", "run_otter", "run_giraffe"]},
-                         clarification_question="Is memory or runtime a concern?")
-
-    answer = render_outcome_clarification(decision, POLICY)
-
-    assert "需要推斷" not in answer and "轉錄因子" not in answer
-    assert "- The whole cohort shares one network." in answer
-    assert "Is memory or runtime a concern?" in answer
-
-
-def test_a_one_candidate_reply_falls_back_to_entity_labels():
-    decision = _decision("ambiguous", {"hypothesis_actions": ["run_panda"]},
-                         clarification_question="Is this the network you want?")
-
-    answer = render_outcome_clarification(decision, POLICY)
-
-    assert "It sounds like you want aggregate regulatory networks." in answer
-
-
-def test_verified_guidance_leaves_out_non_english_assumptions():
-    decision = _decision("exact", {"matched_actions": ["run_panda"], "recommended_actions": ["run_panda"]})
-
-    answer = render_verified_guidance(decision, validated_workflow_context(decision, POLICY))
-
-    assert "需要推斷" not in answer
-    assert "- The whole cohort shares one network." in answer

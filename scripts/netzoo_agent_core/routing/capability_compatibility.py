@@ -2,19 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 import re
 
 from workflow_registry import OutputCapabilityDefinition
 
-from ..contracts import OutcomeHypothesis, RequestedOutcome
-from ..contracts.artifact_semantics import (
-    is_outcome_not_applicable as _is_not_applicable,
-    ARTIFACT_COMPONENTS,
-    ARTIFACT_SEMANTICS,
-    outcome_consistency_issues,
-)
+from ..contracts import RequestedOutcome
+from ..contracts.artifact_semantics import ARTIFACT_COMPONENTS, ARTIFACT_SEMANTICS, outcome_consistency_issues
 from ..interpretation.request_integrity import (
     _CURRENT,
     _HISTORY,
@@ -216,13 +211,6 @@ def input_availability(task: str) -> InputAvailability:
     )
 
 
-def explicit_input_artifacts(task: str) -> frozenset[str]:
-    """Backward-compatible view of inputs explicitly present in the request."""
-    return input_availability(task).present
-
-
-
-
 def _unknown_entity_is_role_placeholder(outcome: RequestedOutcome) -> bool:
     known_entities = set(outcome.entity_types) - {_UNKNOWN}
     role_entities = (
@@ -275,112 +263,14 @@ def _matches(
     )
 
 
-def _known_scalar_matches(requested: str, supported: str) -> bool:
-    return requested == _UNKNOWN or requested == supported
-
-
-def _known_set_matches(requested: Sequence[str], supported: frozenset[str]) -> bool:
-    known = set(requested) - {_UNKNOWN}
-    return known.issubset(supported)
-
-
-def _partially_compatible(
-    outcome: RequestedOutcome,
-    capability: OutputCapabilityDefinition,
-    available_inputs: InputAvailabilityLike = (),
-) -> bool:
-    return (
-        _known_scalar_matches(outcome.operation, capability.operation)
-        and _accepts_inputs(outcome, capability, available_inputs)
-        and (
-            outcome.artifact_type == _UNKNOWN
-            or outcome.artifact_type in _supported_artifacts(capability)
-        )
-        and (
-            outcome.granularity == _UNKNOWN
-            or outcome.granularity in capability.granularities
-        )
-        and _known_set_matches(
-            outcome.entity_types,
-            _supported_entities(
-                outcome.artifact_type, capability, outcome.granularity,
-            ),
-        )
-        and _known_set_matches(outcome.regulator_types, capability.regulator_types)
-        and _known_set_matches(outcome.target_types, capability.target_types)
-    )
-
-
-def _complete_guidance_match(outcome, capability) -> bool:
-    """Only explanatory operation may be omitted for an exact guidance match."""
-    if outcome.operation not in {_UNKNOWN, capability.operation}:
-        return False
-    return _matches(
-        outcome.model_copy(update={
-            "operation": capability.operation,
-            "unresolved_dimensions": [
-                value for value in outcome.unresolved_dimensions if value != "operation"
-            ],
-        }),
-        capability,
-    )
-
-
-def _explicit_evidence_values(
-    hypothesis: OutcomeHypothesis,
-) -> dict[str, set[str]]:
-    """Group user-quoted semantic constraints independently of model inferences."""
-    grouped: dict[str, set[str]] = {}
-    for item in hypothesis.evidence:
-        if item.source != "explicit" or item.value == _UNKNOWN:
-            continue
-        grouped.setdefault(item.dimension, set()).add(item.value)
-    return grouped
-
-
-def _matches_explicit_evidence(
-    evidence: Mapping[str, set[str]],
-    capability: OutputCapabilityDefinition,
-) -> bool:
-    """Treat explicit user evidence as hard constraints on registry capabilities."""
-    requested_artifacts = evidence.get("artifact_type", set())
-    evidence_artifact = (
-        next(iter(requested_artifacts))
-        if len(requested_artifacts) == 1
-        else _UNKNOWN
-    )
-    scalar_constraints = (
-        ("operation", {capability.operation}),
-        ("input_artifact", set(capability.input_artifacts) - set(capability.incompatible_input_artifacts)),
-        ("artifact_type", set(_supported_artifacts(capability))),
-        ("granularity", set(capability.granularities)),
-        ("entity_type", set(_supported_entities(evidence_artifact, capability))),
-        ("regulator_type", set(capability.regulator_types)),
-        ("target_type", set(capability.target_types)),
-    )
-    return all(
-        not evidence.get(dimension)
-        or evidence[dimension].issubset(supported)
-        for dimension, supported in scalar_constraints
-    )
-
-
 __all__ = [
     "InputAvailability",
     "InputAvailabilityLike",
     "_accepts_inputs",
-    "_complete_guidance_match",
     "_has_unknown",
-    "_is_not_applicable",
-    "_known_scalar_matches",
-    "_known_set_matches",
     "_matches",
-    "_matches_explicit_evidence",
-    "_explicit_evidence_values",
-    "_partially_compatible",
     "_produced_artifacts",
     "_supported_artifacts",
     "_supported_entities",
-    "explicit_input_artifacts",
     "input_availability",
 ]

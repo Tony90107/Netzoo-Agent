@@ -132,7 +132,7 @@ def test_input_confirmation_and_ready_prompts_keep_input_on_a_new_line():
 
 def test_normalization_confirmation_keeps_the_method_and_the_next_workflow():
     # 2026-11-05: confirming an inferred expression file re-planned the normalization with SNAIL and no PANDA after it.
-    from netzoo_agent_core.normalization_request import normalization_decision
+    from decision_fixtures import normalization_decision
 
     task = "Normalize data/official-toy/ToyExpressionData.txt with TMM, then run PANDA."
     decision = normalization_decision(task)

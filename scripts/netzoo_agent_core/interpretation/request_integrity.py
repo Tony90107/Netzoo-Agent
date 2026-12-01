@@ -6,11 +6,6 @@ the model's filled fields. They are not a complete natural-language parser.
 from dataclasses import dataclass
 import re
 
-from ..contracts.artifact_semantics import (
-    ARTIFACT_SEMANTICS,
-    is_outcome_not_applicable,
-)
-from ..contracts.repair_scope import Issue
 
 
 INPUT_PATTERNS = {
@@ -30,19 +25,6 @@ INPUT_PATTERNS = {
                          # Log 246: "transcript expression" and 「轉錄表現量」 were unseen.
                          r"\btranscript(?:ome|omic)?s?\s+(?:expression|abundance|profiles?|data)\b|"
                          r"\bexpression profiles?\b|轉錄(?:體)?表現量|轉錄(?:組|體)(?:資料|數據)",
-}
-_INPUT_EVIDENCE_PATTERNS = {
-    **INPUT_PATTERNS,
-    # These aliases validate only the meaning of an evidence quote. They do not
-    # expand the temporal input witness above, whose deliberately small surface
-    # is pinned by spelling and history corpus tests.
-    "expression_matrix": INPUT_PATTERNS["expression_matrix"]
-                         + r"|\bexpression\b(?=\s*[,，]|\s+inputs?\b)",
-    "motif_prior": r"\b(?:TF[- ]?)?motifs?\b(?:\s+(?:priors?|data|file|matrix|inputs?)\b)?|"
-                   r"(?:TF[- ]?)?motif[^。！？!?;；\n]{0,12}先驗",
-    "ppi_prior": r"\bPPI\b(?:\s+(?:priors?|data|matrix|file|inputs?)\b)?|"
-                 r"\bprotein[- ]protein interaction(?:s|\s+(?:priors?|data|matrix|file|inputs?))?\b|"
-                 r"(?:蛋白質交互作用|蛋白質互作)[^。！？!?;；\n]{0,12}(?:先驗|資料|矩陣)?",
 }
 # Completion is bound to a verb, never to a bare adverb. Scope is decided per
 # clause and a history hit overrides a current hit in the same clause, so a bare
@@ -88,13 +70,6 @@ _EXPLICIT_ADVICE_INTENT = re.compile(
     r"suggest(?:ed|s|ing|ion|ions)?)\b|建議|推薦|諮詢",
     re.I,
 )
-_PATIENT_CLUSTER = re.compile(
-    r"\b(?:cluster\w*|group\w*|subtyp\w*)\s+(?:the\s+|cancer\s+)?patients?\b|"
-    r"\bpatients?\b.{0,30}\b(?:cluster\w*|subtyp\w*|subgroups?)\b|"
-    r"(?:病患|病人|患者|樣本).{0,40}(?:分群|分組|亞型)|"
-    r"(?:分群|分組).{0,10}(?:病患|病人|患者)", re.I,
-)
-_GOAL_NEGATED = re.compile(r"\b(?:not|no|without)\b|不要|不做|不需要|不進行", re.I)
 _REGULATORY_ROLE_PAIR = re.compile(
     r"(?P<regulator>\bTFs?\b|\btranscription[- ]factors?\b|"
     r"\bmi(?:cro)?[- ]?RNAs?\b|\bmiR\b|微小核糖核酸|微小RNA|微RNA|轉錄因子)"
@@ -207,37 +182,6 @@ _GRANULARITY_PATTERNS = {
 }
 
 
-_UNIT = (r"(?:samples?|patients?|subjects?|persons?|people|individuals?|donors?|participants?|cases?|"
-         r"specimens?|biops(?:y|ies)|mice|mouse|animals?|cell[- ]lines?|tumou?rs?)")
-# Any wording that points at one unit at a time (Log 309). Unlike
-# `_GRANULARITY_PATTERNS` this does not establish a per-sample request; it is
-# deliberately loose because it only decides that a request names no unit at
-# all, and covers every sample-specific pattern above.
-_PER_UNIT = re.compile(
-    r"\b(?:each|every)\b(?:\s+(?:one\s+)?of)?(?:\s+(?:the|our|these|those|its|their|all|\d+))*"
-    r"(?:\s+[\w-]+)?\s+" + _UNIT + r"\b|"
-    r"\bper[- ](?:[\w-]+[- ])?" + _UNIT + r"\b|"
-    r"\b(?:individual|single|separate)\s+(?:[\w-]+\s+)?" + _UNIT + r"\b|"
-    r"\b(?:sample|patient|subject|person|individual|donor|participant|tumou?r|case)[- ](?:specific|level|wise)\b|"
-    r"\b(?:individuali[sz]ed|personali[sz]ed)\b|\bsingle[- ]sample\b|\bleave[- ]one[- ]out\b|"
-    r"\bfrom one \w+ to (?:the )?(?:next|another)\b|\b(?:their|its|his|her)\s+own\s+(?:[\w-]+\s+){0,4}networks?\b|"
-    r"每(?:一)?(?:個|位|名|例|隻)?(?:樣本|病患|病人|患者|個體|受試者|捐贈者|腫瘤|小鼠|人)|"
-    r"各(?:個|位)?(?:樣本|病患|病人|患者|個體)|個別|各自|單一樣本|個體|樣本特異|病患特異|個人化|逐一|留一",
-    re.I,
-)
-
-
-def per_unit_mention(task: str) -> str | None:
-    """The first wording that points at one sample, patient or other unit, if any.
-
-    None means the request names no unit at all, so a per-sample reading of it
-    is the model's interpretation alone (Test 1, 2026-10-02: "across these
-    tissues" read as one network per sample).
-    """
-    match = _PER_UNIT.search(task)
-    return match.group(0) if match else None
-
-
 # A request that names both granularities while saying it has not chosen one.
 # Each part is required in the same sentence, so "not sure which tool" alone,
 # or a sentence naming one granularity, never qualifies.
@@ -258,14 +202,6 @@ _SAMPLE_ALTERNATIVE = re.compile(
     r"\bsample[- ]specific\b|每位|每個|各自",
     re.I,
 )
-#: Network artifacts with no regulator or target roles. A stated
-#: regulator-to-target relation cannot be carried by them, so choosing one
-#: discards what the request said; a partition of a regulatory network
-#: (`community_assignment`) is a different deliverable and is not listed.
-_ROLELESS_NETWORKS = frozenset({"coexpression_network", "multi_omic_network"})
-_REGULATORY_WITH_ENTITY_RULE = frozenset({
-    "regulatory_network_and_tf_activity", "signed_regulatory_effect_network",
-})
 
 
 @dataclass(frozen=True)
@@ -441,127 +377,9 @@ def granularity_mentions(task: str) -> tuple[GranularityMention, ...]:
     return tuple(mentions)
 
 
-def stated_scale_gap(task: str, outcome) -> str | None:
-    """The ontology issue a reading carries only because it keeps a stated scale (Log 294).
-
-    "Gene communities separately for each patient, with individual-specific
-    networks" states a per-sample scale for a result the ontology gives only
-    one scale (`community_assignment`: aggregate). The faithful reading broke
-    the ontology, its repair to aggregate contradicted the request, and both
-    attempts ended in "Semantic routing output failed validation". No reading
-    can satisfy both, so the reading that follows the request is kept and
-    matched as a capability gap. Only the one scale the request states counts.
-    """
-    rule = ARTIFACT_SEMANTICS.get(outcome.artifact_type)
-    if (
-        rule is None or rule.granularities is None
-        or outcome.granularity not in {"aggregate", "sample_specific"}
-        or outcome.granularity in rule.granularities
-        or {mention.granularity for mention in granularity_mentions(task)} != {outcome.granularity}
-    ):
-        return None
-    return f"artifact_granularity:{outcome.artifact_type}"
-
-
-def confirmed_current_inputs(task: str) -> set[str]:
-    """Return the artifacts these witnesses locate in the request as current."""
-    return {item.artifact for item in input_mentions(task) if item.status == "current"}
-
-
 def has_explicit_advice_intent(task: str) -> bool:
     """Whether the request explicitly asks for advice or a recommendation."""
     return _EXPLICIT_ADVICE_INTENT.search(task) is not None
-
-
-def canonical_input_artifacts_in_text(text: str) -> frozenset[str]:
-    """Map known input words in one evidence quote to canonical artifacts."""
-    return frozenset(
-        artifact
-        for artifact, pattern in _INPUT_EVIDENCE_PATTERNS.items()
-        if re.search(pattern, text, re.I)
-    )
-
-
-def request_integrity_issues(task: str, outcome) -> list[str]:
-    mentions = input_mentions(task)
-    current = {m.artifact for m in mentions if m.status == "current"}
-    noncurrent = {m.artifact for m in mentions if m.status != "current"} - current
-    supplied = set(outcome.input_artifacts)
-    # Current inputs are required when the outcome describes a scientific
-    # result. A no-result explanation can mention available data without
-    # requesting a workflow; requiring its inputs here would turn the coherent
-    # `explain / unknown / not_applicable` outcome into an impossible repair:
-    # adding the input itself makes that outcome inconsistent.
-    missing_current = (
-        [] if is_outcome_not_applicable(outcome)
-        else [Issue(f"missing_current_input:{artifact}", {"input_artifacts"})
-              for artifact in sorted(current - supplied)]
-    )
-    # Both input rules compare the request's witnesses against one field.
-    issues = (
-        missing_current
-        + [Issue(f"noncurrent_input:{artifact}", {"input_artifacts"})
-           for artifact in sorted(noncurrent & supplied)]
-    )
-    stated_roles = regulatory_role_mentions(task)
-    entity_rule = ARTIFACT_SEMANTICS[outcome.artifact_type].entities
-    if stated_roles and (
-        outcome.artifact_type in _ROLELESS_NETWORKS
-        # A regulatory artifact whose ontology excludes a stated regulator: the
-        # TF-activity product has no miRNA, so restoration's attempt to add the
-        # stated miRNA role was refused and the role vanished without a trace.
-        or (
-            outcome.artifact_type in _REGULATORY_WITH_ENTITY_RULE
-            and entity_rule is not None
-            and any(item.regulator_type not in entity_rule for item in stated_roles)
-        )
-    ):
-        # Traced 2026-09-23: “miRNA-gene network” and “both miRNA and TF
-        # regulation of genes” read as multi-omic networks lost their roles in
-        # restoration, and the review then deleted the conflicting evidence, so
-        # DRAGON was recommended -- as fallback in claims, as exact in legacy.
-        issues.append(Issue(
-            f"stated_roles_conflict:{outcome.artifact_type}", {"artifact_type"},
-        ))
-    stated = {mention.granularity for mention in granularity_mentions(task)}
-    if outcome.granularity in {"aggregate", "sample_specific"} and stated and outcome.granularity not in stated:
-        # Log 196: the request states the other granularity and never this one.
-        # "I want per-patient networks ..." read as aggregate had no granularity
-        # evidence, so it failed as missing evidence -- and any evidence at all,
-        # even the quote "per-patient networks", then passed it as exact PUMA.
-        issues.append(Issue(
-            f"granularity_contradicts_request:{outcome.granularity}", {"granularity"},
-        ))
-    if patient_clustering_goal(task) and outcome.artifact_type != "sample_cluster_assignment":
-        # Read `artifact_type` only. What the corrected artifact then constrains
-        # is opened by the ontology at merge time, not listed here.
-        issues.append(Issue(
-            "terminal_goal_conflict:sample_cluster_assignment", {"artifact_type"},
-        ))
-    return issues
-
-
-def patient_clustering_goal(task: str) -> bool:
-    """Recognize explicit patient grouping, excluding history and negated goals.
-
-    Do not infer a network type or choose an intermediate distance artifact.
-    Unrecognized or competing goals remain the semantic reviewer's responsibility.
-    """
-    for clause, scope in _scoped_clauses(task):
-        if scope == "historical":
-            continue
-        for match in _PATIENT_CLUSTER.finditer(clause):
-            # A supposed goal is not the current one, exactly as a supposed
-            # input is not a current input in `input_mentions`. “If I later
-            # obtain somatic mutation data I might cluster patients, but right
-            # now … a separate TF-to-gene network for each sample” forced a
-            # clustering artifact onto the network request in all six traced
-            # trials of both contracts.
-            if _UNCERTAIN.search(clause[:match.start()]):
-                continue
-            if not _GOAL_NEGATED.search(clause[:match.end()]):
-                return True
-    return False
 
 
 def granularity_left_open(task: str) -> bool:

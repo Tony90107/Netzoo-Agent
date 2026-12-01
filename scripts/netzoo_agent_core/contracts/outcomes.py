@@ -10,7 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from workflow_registry import (
     ACTION_DEFINITIONS,
-    ActionName,
     ArtifactType,
     EntityType,
     Granularity,
@@ -542,40 +541,6 @@ class SemanticDiscriminator(BaseModel):
         return self
 
 
-class ConditionClaim(BaseModel):
-    """One offered experimental condition the request states, with its quote."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    condition: str = Field(
-        max_length=80,
-        description="One condition id exactly as offered in the option list.",
-    )
-    text_span: str = Field(
-        min_length=1,
-        max_length=300,
-        description="Exact original-language quote from the request that states it.",
-    )
-
-
-class MethodPreference(BaseModel):
-    """A model's advisory comparison of already-qualified algorithm philosophies."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    action: RecommendedAction
-    selection_tags: list[str] = Field(min_length=1, max_length=8)
-    text_spans: list[str] = Field(default_factory=list, max_length=4)
-    rationale: str = Field(min_length=1, max_length=600)
-    assumptions: list[str] = Field(default_factory=list, max_length=4)
-
-    @model_validator(mode="after")
-    def _supported_or_conditional(self):
-        if not self.text_spans and not self.assumptions:
-            raise ValueError("A preference needs request quotes or explicit assumptions")
-        return self
-
-
 class MethodCapabilityGap(BaseModel):
     """A requested registered philosophy absent from the qualified candidates."""
 
@@ -583,16 +548,6 @@ class MethodCapabilityGap(BaseModel):
     selection_tags: list[str] = Field(min_length=1, max_length=8)
     text_spans: list[str] = Field(min_length=1, max_length=4)
     rationale: str = Field(min_length=1, max_length=600)
-
-
-class SelectionConditionClaims(BaseModel):
-    """Experimental conditions stated in the request (Log 139); may be empty."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    claims: list[ConditionClaim] = Field(default_factory=list, max_length=6)
-    preference: MethodPreference | None = None
-    capability_gap: MethodCapabilityGap | None = None
 
 
 class AdvisoryCondition(BaseModel):
@@ -623,30 +578,6 @@ class AdvisoryRecommendation(BaseModel):
         return self
 
 
-class ConcernClaim(BaseModel):
-    """One offered practical concern the request states, with its quote (Log 223)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    concern: str = Field(
-        max_length=80,
-        description="One concern id exactly as offered in the option list.",
-    )
-    text_span: str = Field(
-        min_length=1,
-        max_length=300,
-        description="Exact original-language quote from the request that states it.",
-    )
-
-
-class StatedConcernClaims(BaseModel):
-    """Practical concerns stated in the request (Log 223); may be empty."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    claims: list[ConcernClaim] = Field(default_factory=list, max_length=6)
-
-
 class AddressedConcern(BaseModel):
     """A quoted, offered concern that a guidance reply answers from the registry."""
 
@@ -655,46 +586,6 @@ class AddressedConcern(BaseModel):
     action: RecommendedAction
     concern: str
     text_span: str
-
-
-class HypothesisBasisClaim(BaseModel):
-    """One offered hypothesis basis the request states, with its quote (Log 254)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    basis: str = Field(
-        max_length=80,
-        description="One basis id exactly as offered in the option list.",
-    )
-    text_span: str = Field(
-        min_length=1,
-        max_length=300,
-        description="Exact original-language quote from the request that states this hypothesis.",
-    )
-    target_artifact: ArtifactType = "unknown"
-    target_granularity: Granularity = "unknown"
-
-
-class StatedHypothesisClaims(BaseModel):
-    """Hypothesis bases stated in the request (Log 254); may be empty."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    question_mode: Literal["single_goal", "multiple_hypotheses", "unclear_goal"] = "single_goal"
-    claims: list[HypothesisBasisClaim] = Field(default_factory=list, max_length=24)
-    concerns: list[ConcernClaim] = Field(default_factory=list, max_length=6)
-
-
-class StatedHypothesis(BaseModel):
-    """A quoted, offered hypothesis basis that the reply presents as its own route."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    axis: str
-    basis: str
-    text_span: str
-    target_artifact: ArtifactType = "unknown"
-    target_granularity: Granularity = "unknown"
 
 
 class SemanticReview(BaseModel):
@@ -751,30 +642,7 @@ class RejectedMethod(BaseModel):
     reason: str
 
 
-class CapabilityMatch(BaseModel):
-    """Code-owned relationship between one requested outcome and the registry."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    status: CapabilityMatchStatus
-    match_basis: MatchBasis = "semantic"
-    rejected_methods: list[RejectedMethod] = Field(default_factory=list)
-    matched_actions: list[ActionName] = Field(default_factory=list, max_length=6)
-    # Candidates behind an ambiguous match, not a recommendation. A wholly
-    # unresolved outcome legitimately lists every capability, and the caller
-    # already refuses to promote anything but a lone candidate.
-    hypothesis_actions: list[RecommendedAction] = Field(
-        default_factory=list, max_length=RUNNABLE_CAPABILITY_COUNT
-    )
-    alternative_actions: list[RecommendedAction] = Field(
-        default_factory=list, max_length=2
-    )
-    mismatch_dimensions: list[str] = Field(default_factory=list, max_length=5)
-    clarification_question: str | None = Field(default=None, max_length=300)
-
-
 __all__ = [
-    "CapabilityMatch",
     "CapabilityMatchStatus",
     "EvidenceDimension",
     "OutcomeEvidence",

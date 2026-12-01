@@ -5,10 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
-from netzoo_agent_core.interpretation.request_parameters import (  # noqa: E402
-    extract_explicit_request_parameters,
-    render_explicit_request_parameters,
-)
+from netzoo_agent_core.interpretation.request_parameters import extract_explicit_request_parameters  # noqa: E402
 
 _DATASET = "tests/fixtures/manual_tests/gene_existence/dataset_a"
 _FILES = (
@@ -38,31 +35,6 @@ def test_a_real_directory_is_still_a_directory():
 
     assert parameters["output_dir"] == "outputs/bonobo"
     assert "output_file" not in parameters
-
-
-def test_listed_input_files_are_echoed_rather_than_dropped():
-    """The echo promised to carry inputs forward while reporting none."""
-    echo = render_explicit_request_parameters(
-        f"用 {_FILES} 這三個檔案跑 PANDA，物種是 human，輸出到 outputs/result.tsv"
-    )
-
-    assert f"{_DATASET}/expression.tsv" in echo
-    assert f"{_DATASET}/motif.tsv" in echo
-    assert f"{_DATASET}/ppi.tsv" in echo
-    assert "role not stated" in echo
-
-
-def test_a_stated_role_is_not_repeated_as_a_recognized_file():
-    echo = render_explicit_request_parameters(
-        f"跑 PANDA，expression_file={_DATASET}/expression.tsv"
-    )
-
-    assert echo.count(f"{_DATASET}/expression.tsv") == 1
-    assert "role not stated" not in echo
-
-
-def test_a_request_naming_nothing_still_echoes_nothing():
-    assert render_explicit_request_parameters("What can NetZoo do?") is None
 
 
 def test_gpu_preference_is_extracted_as_a_typed_workflow_control():

@@ -1,7 +1,7 @@
 """The terminal's step list: findings stream as they happen, and only recorded facts are printed."""
 
 from netzoo_agent_core import presentation
-from netzoo_agent_core.step_report import StepReporter, stage_lines
+from netzoo_agent_core.step_report import StepReporter  # noqa: E402
 
 
 def _event(sequence, node, kind, payload=None, run="run-1"):
@@ -34,21 +34,6 @@ def test_findings_print_as_they_arrive_and_the_step_closes_with_its_duration():
     report(_event(13, "cli", "run.paused", {"status": "pending"}))
     assert printed[4] == ["── Waiting for you · 12 s · 2 steps · 1 model call"]
     assert not any("AGENTS.md" in line for block in printed for line in block)  # bookkeeping stays quiet
-
-
-def test_a_failed_tool_lists_its_problems_and_log():
-    rows = [{"type": "tool.started", "payload": {"action": "inspect_inputs"}},
-            {"type": "tool.completed", "payload": {"action": "inspect_inputs", "status": "failed", "summary": "Validation failed",
-                                                    "errors": ["genes not recognised"], "log_file": ".netzoo/logs/x.log"}}]
-    lines = stage_lines("execute_tool", rows)
-    assert "  Problem: genes not recognised" in lines and "  Log: .netzoo/logs/x.log" in lines
-    printed = []
-    report = StepReporter(printed.append)
-    report(_event(1, "execute_tool", "node.started"))
-    for row in rows:
-        report(_event(2, "execute_tool", row["type"], row["payload"]))
-    report(_event(3, "execute_tool", "node.finished", {"duration_ms": 900}))
-    assert printed[-1] == ["  ✗ Checked the input files  (<1 s)"]
 
 
 def test_the_step_list_replaces_the_older_one_line_summaries_but_not_warnings(capsys):

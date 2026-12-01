@@ -7,7 +7,6 @@ import re
 from workflow_registry import (
     ACTION_DEFINITIONS,
     OUTPUT_CAPABILITIES,
-    REQUIRED_INPUTS,
     RUN_ACTIONS,
     workflow_name as _workflow_name,
 )
@@ -28,7 +27,6 @@ from ..contracts.interaction import WorkflowContinuation
 from .chain_steps import next_inputs, next_parameters, produced_input, takes
 from ..data.normalization import METHOD_LABELS
 from ..presentation import _ui_text_with_user_data, user_data_token
-from ..interpretation import INPUT_LABELS
 from ..interpretation.input_bindings import request_input_bindings
 from ..interpretation.request_parameters import (
     extract_explicit_request_parameters,
@@ -46,6 +44,9 @@ __all__ = [
     "render_next_turn_prompt",
     "follow_up_returns_to_main",
     "resolve_next_turn_input",
+    "CONTINUATION_OPENING",
+    "chain_next",
+    "continuation_message",
 ]
 
 
@@ -54,23 +55,6 @@ def initial_next_turn_prompt() -> NextTurnPrompt:
         kind="initial",
         question=_ui_text("What would you like to accomplish with NetZoo?"),
     )
-
-
-def _registered_handoff_input_fields(actions: list[str]) -> list[str]:
-    """Return the ordered input union for a registry-declared handoff path."""
-    if len(actions) < 2:
-        return []
-    for producer, consumer in zip(actions, actions[1:]):
-        capability = OUTPUT_CAPABILITIES.get(producer)
-        if capability is None or consumer not in capability.handoff_targets:
-            return []
-    fields = []
-    for action in actions:
-        for field_name in REQUIRED_INPUTS.get(action, ()):
-            if field_name in OUTPUT_ROLE_FIELDS or field_name in fields:
-                continue
-            fields.append(field_name)
-    return fields
 
 
 def build_next_turn_prompt(state: dict) -> NextTurnPrompt:
@@ -88,10 +72,6 @@ def build_next_turn_prompt(state: dict) -> NextTurnPrompt:
     ]
     results = effective_results(results)
     result_evaluation = state.get("evaluation")
-    semantic_goal = state.get("semantic_goal") or {}
-    semantic_candidates = semantic_goal.get("candidates") or []
-    semantic_relationship = semantic_goal.get("relationship")
-    request_mode = semantic_goal.get("request_mode")
 
     if plan_evaluation and plan_evaluation.status == "rejected":
         return NextTurnPrompt(
@@ -101,203 +81,19 @@ def build_next_turn_prompt(state: dict) -> NextTurnPrompt:
             ),
         )
 
-    if decision.run_verdict is not None and decision.run_verdict.held and not results:
-        # Items 1-2 (2026-10-14): a held run is offered for the user to confirm; a pick continues as a selected
-        # workflow (planned, previewed, never run unasked).
-        offers = list(decision.recommended_actions)
-        return NextTurnPrompt(
-            kind="recommended_workflow",
-            question=_ui_text("Pick the workflow to run, ask a follow-up question, or describe another NetZoo goal."
-                              if len(offers) > 1 else
-                              "Confirm the run, ask a follow-up question, or describe another NetZoo goal."
-                              if offers else "Describe the result you want, or ask a follow-up question."),
-            continuation_action=offers[0] if offers else None,
-            allow_workflow_continuation=bool(offers),
-            held_run=decision.run_verdict.action in offers,
-        )
-
-    from ..interpretation.unmapped_routes import confirmed_partial_tie, offers_nothing
-
-    check = decision.capability_check
-    if confirmed_partial_tie(decision) and not results:
+    if decision.action == "no_tool" and not results:
+        # A lean question or explanation, or a continued turn's CLARIFY or DECLINE, is answered in words or by picking
+        # a workflow its card offers (2026-11-30, smoke S4: the older "clarify_outcome" prompt turned that pick into
+        # CONFIRMED_OUTCOME_ACTION text for a model). Architecture repair stage 2: the older routing path's prompts --
+        # recommended workflows, held runs, tied runs, alternatives, compositions -- went with it.
+        question = decision.clarification_question
         return NextTurnPrompt(
             kind="completed",
-            question="Ask about the supported part, or describe a different result for the unavailable part.",
-            allow_workflow_continuation=False,
-        )
-    if decision.action == "no_tool" and not results and (
-        (check is not None and check.unconfirmed()) or offers_nothing(decision)
-    ):
-        return NextTurnPrompt(
-            kind="clarify_outcome",
-            question=_ui_text("Ask about a workflow's outputs or clarify the result you want; "
-                              "the next turn checks it against your original request."),
-            allow_workflow_continuation=False,
-        )
-
-    from ..interpretation.run_choice import run_choice_actions
-
-    if not results and run_choice_actions(decision):
-        # Verdict layer step 1 (r17 PL1, PQ1, PQ2): the user asked for a run and several workflows fit; the pick
-        # continues as an accepted workflow (planned, previewed, never run unasked), not as an explanation.
-        return NextTurnPrompt(
-            kind="recommended_workflow",
-            question=_ui_text("Pick the workflow to run, ask how they differ, or describe another NetZoo goal."),
-        )
-
-    from ..interpretation.guidance_interaction import guidance_interaction
-
-    interaction = guidance_interaction(decision)
-    if interaction:
-        # No continuation_action or expected_field: a bare path cannot confirm a
-        # failed semantic interpretation or silently adopt the candidate's output.
-        return NextTurnPrompt(kind="clarify_outcome" if interaction.question else "completed",
-                              question=_ui_text(interaction.next_step), allow_workflow_continuation=False)
-
-    if decision.advisory_capability_gap and decision.action == "no_tool":
-        # The guidance may already answer the modeling question without posing
-        # another one. Never direct the user to a nonexistent question above.
-        return NextTurnPrompt(kind="completed",
-                              question="Ask a follow-up about the modeling approach or describe another NetZoo goal.",
-                              allow_workflow_continuation=False)
-
-    if (
-        decision.capability_match_status == "unsupported"
-        and decision.alternative_actions
-        and request_mode != "guidance"
-    ):
-        action = decision.alternative_actions[0]
-        capability = OUTPUT_CAPABILITIES[action]
-        workflow = _workflow_name(action)
-        requested_granularity = (
-            decision.requested_outcome.granularity
-            if decision.requested_outcome
-            else None
-        )
-        granularity = (
-            f" ({requested_granularity.replace('_', ' ')})"
-            if requested_granularity in capability.granularities
-            else ""
-        )
-        return NextTurnPrompt(
-            kind="alternative_outcome",
-            question=_ui_text(
-                f"The supported alternative is {workflow}{granularity}. "
-                f"Confirm that you want {workflow}, or describe another NetZoo goal."
-            ),
-            alternative_action=action,
-            alternative_granularity=(
-                requested_granularity
-                if requested_granularity in capability.granularities
-                else None
-            ),
-        )
-
-    composition_actions = list(dict.fromkeys(decision.recommended_actions))
-    composition_fields = _registered_handoff_input_fields(composition_actions)
-    if decision.action == "no_tool" and composition_fields:
-        workflows = " → ".join(_workflow_name(action) for action in composition_actions)
-        first_workflow = _workflow_name(composition_actions[0])
-        field_list = ", ".join(f"`{field_name}`" for field_name in composition_fields)
-        optional_outputs = []
-        for field_name in ("output_dir", "output_file"):
-            if any(
-                field_name in ACTION_DEFINITIONS[action].required_inputs
-                for action in composition_actions
-            ):
-                optional_outputs.append(f"`{field_name}`")
-        output_clause = (
-            " You may also provide " + " and ".join(optional_outputs) + "."
-            if optional_outputs
-            else ""
-        )
-        return NextTurnPrompt(
-            kind="recommended_workflow",
-            question=_ui_text(
-                f"To prepare the registered {workflows} pipeline, provide explicit "
-                f"role=path assignments for {field_list}.{output_clause}\n"
-                "NetZoo will inspect the complete input bundle and request confirmation. "
-                f"After the {first_workflow} plan is ready, "
-                "enter /execute to run that validated step. Once its declared handoff "
-                "artifact exists, NetZoo will validate the downstream step and require "
-                "a separate ready plan and /execute authorization."
-            ),
-            continuation_action=composition_actions[0],
-            required_fields=composition_fields,
-        )
-
-    if (
-        decision.action == "no_tool"
-        and semantic_relationship == "alternatives"
-        and len(semantic_candidates) > 1
-    ):
-        if decision.clarification_question:
-            return NextTurnPrompt(
-                kind="clarify_outcome",
-                question=_ui_text(
-                    f"{decision.clarification_question}\n"
-                    "Answer this clarification or describe another NetZoo goal."
-                ),
-                allow_workflow_continuation=False,
-            )
-        return NextTurnPrompt(
-            kind="recommended_workflow",
-            question=_ui_text(
-                "Enter the requested clarification or describe another NetZoo goal."
-            ),
-        )
-
-    if (
-        decision.capability_match_status == "ambiguous"
-        and decision.clarification_question
-    ):
-        if decision.core is not None and decision.core.basis == "lean":
-            # The lean decider's question is the model's, in the request's language: quoted as data, not checked as
-            # agent-authored English (a Chinese question crashed the turn, dev D029, 2026-11-20).
-            return NextTurnPrompt(kind="clarify_outcome", question=_ui_text_with_user_data(
-                f"{user_data_token(0)}\nAnswer this clarification or describe another NetZoo goal.",
-                [decision.clarification_question]))
-        return NextTurnPrompt(
-            kind="clarify_outcome",
-            question=_ui_text(
-                f"{decision.clarification_question}\n"
-                "Answer this clarification or describe another NetZoo goal."
-            ),
-        )
-
-    if decision.action == "no_tool" and request_mode == "guidance":
-        return NextTurnPrompt(
-            kind="completed",
-            question=_ui_text(
-                "Enter a follow-up question, provide inputs only if you want to "
-                "execute the complete recommended pipeline, or describe another "
-                "NetZoo goal."
-            ),
-        )
-
-    if decision.action == "no_tool" and decision.recommended_actions:
-        action = decision.recommended_actions[-1]
-        required_inputs = [
-            field_name
-            for field_name in REQUIRED_INPUTS.get(action, ())
-            if field_name not in OUTPUT_ROLE_FIELDS
-        ]
-        expected_field = required_inputs[0] if required_inputs else None
-        workflow = _workflow_name(action)
-        workflow_start = (
-            f"provide the {INPUT_LABELS.get(expected_field, expected_field)} path "
-            f"to start the recommended {workflow} workflow"
-            if expected_field
-            else f"ask to start the recommended {workflow} workflow"
-        )
-        return NextTurnPrompt(
-            kind="recommended_workflow",
-            question=_ui_text(
-                f"Enter a follow-up question, {workflow_start}, or describe another "
-                "NetZoo goal."
-            ),
-            continuation_action=action,
-            expected_field=expected_field,
+            # the question as the call wrote it (it may be in the user's language), then the agent's own line
+            question=(f"{question}\n" if question else "") + _ui_text(
+                "Answer this, pick an option, or describe another NetZoo goal." if question
+                else "Enter a follow-up question or describe another NetZoo goal."),
+            allow_workflow_continuation=True,
         )
 
     if terminal_failed(results, result_evaluation):
@@ -343,15 +139,6 @@ def build_next_turn_prompt(state: dict) -> NextTurnPrompt:
                 f"Your {plan.workflow} plan is ready. Enter /execute to execute this "
                 f"validated workflow.{then}\n"
                 "Or describe the input changes you want."
-            ),
-        )
-
-    if decision.action in {"query_context7", "web_search"}:
-        return NextTurnPrompt(
-            kind="retrieval",
-            question=_ui_text(
-                "Would you like to ask about these sources or connect them to a "
-                "NetZoo workflow?"
             ),
         )
 
@@ -430,15 +217,6 @@ def build_next_turn_prompt(state: dict) -> NextTurnPrompt:
             ),
         )
 
-    if decision.action == "no_tool" and not decision.in_scope:
-        return NextTurnPrompt(
-            kind="unsupported",
-            question=_ui_text(
-                "Would you like to see the supported capabilities or describe a "
-                "different NetZoo deliverable?"
-            ),
-        )
-
     return NextTurnPrompt(
         kind="completed",
         question=_ui_text(
@@ -448,23 +226,38 @@ def build_next_turn_prompt(state: dict) -> NextTurnPrompt:
 
 
 def chain_next_task(prompt: NextTurnPrompt) -> str:
-    """The typed text that plans the preparation step a chain offers next (SPONGE, SNAIL), read by code in the lean
-    call like an approved confirmation (2026-11-28): the steps after it, what the chain holds for them, its place."""
-    from ..graph.lean_call import CHAIN_NEXT
+    """The words of the turn that plans the preparation step a chain offers next (SPONGE, SNAIL, dimension
+    reduction), with the settings the chain holds for it and the steps after it, written as assignments the way a
+    user types them (2026-11-28). Which step it is, the steps after it and its place travel as typed state
+    (`chain_next`; stage 2: no CHAIN_NEXT, NEXT_ACTION or CHAIN_STEP markers for code to read back)."""
     from ..lean.stated_settings import as_assignments
 
     from ..contracts.interaction import CHAIN_FIELDS
 
     carried = prompt.carried_parameters
     later = [action for action in [carried.get("then_action"), *(carried.get("later_actions") or [])] if action]
-    step = f" CHAIN_STEP={carried['chain_step']};" if carried.get("chain_step") else ""
     workflow = _workflow_name(prompt.continuation_action)
     own = {f"{workflow}.{name}": value for name, value in carried.items() if name not in CHAIN_FIELDS}
     if prompt.continuation_action == "reduce_dimensions":  # 2026-11-30: the table the step before it made
         own.update({f"{workflow}.{name}": value for name, value in prompt.carried_inputs.items()})
-    return (f"{CHAIN_NEXT}{prompt.continuation_action}. The user accepted the next step of the request."
-            + "".join(f" then run {_workflow_name(action)} on it." for action in later)
-            + as_assignments({**own, **dict(carried.get("chain_settings") or {})}) + step)
+    return (f"{CONTINUATION_OPENING}{workflow} step of the request."
+            + "".join(f" Then {_workflow_name(action)}." for action in later)
+            + as_assignments({**own, **dict(carried.get("chain_settings") or {})}))
+
+
+def chain_next(prompt: NextTurnPrompt, resolution: ContextualReplyResolution, task: str):
+    """The typed chain step `chain_next_task`'s words stand for, bound to them, when the reply accepted it (as
+    `resolve_next_turn_input` reads it); else None."""
+    from ..contracts.interaction import ChainNext
+
+    if (resolution.kind != "accept_workflow" or not prompt.allow_workflow_continuation
+            or not prompt.continuation_action or prompt.continuation_action in RUN_ACTIONS
+            or (resolution.selected_action or prompt.continuation_action) != prompt.continuation_action):
+        return None
+    carried = prompt.carried_parameters
+    later = [action for action in [carried.get("then_action"), *(carried.get("later_actions") or [])] if action]
+    return ChainNext(action=prompt.continuation_action, later=list(dict.fromkeys(later)),
+                     step=carried.get("chain_step") or None, task=routing_window(task))
 
 
 def build_follow_up_context(
@@ -475,11 +268,15 @@ def build_follow_up_context(
     """Build trusted conversational context without prior assistant prose."""
     plan = WorkflowPlan.model_validate(state["plan"])
     decision = TaskDecision.model_validate(plan.decision)
+    from ..reply_cards.lean_choices import lean_workflow_actions
+
     candidates = list(
         dict.fromkeys(
             decision.recommended_actions
             or decision.matched_actions
             or decision.hypothesis_actions
+            # 2026-11-30: the workflows a lean answer is about, which its option card offers to plan
+            or lean_workflow_actions(decision.core)
         )
     )
     # Direct read-only actions (WEB-SEARCH/CONTEXT7) are valid router actions,
@@ -545,6 +342,14 @@ def follow_up_returns_to_main(prompt: NextTurnPrompt, answer: str) -> bool:
     }
 
 
+CONTINUATION_OPENING = "Continue with the "
+
+
+def continuation_message(action: str) -> str:
+    """The words a picked workflow's turn opens with (the transcript, the trace, a session title)."""
+    return f"{CONTINUATION_OPENING}{_workflow_name(action)} workflow."
+
+
 def resolve_next_turn_input(
     prompt: NextTurnPrompt,
     resolution: ContextualReplyResolution,
@@ -557,30 +362,6 @@ def resolve_next_turn_input(
         return None
     if not prompt.allow_workflow_continuation:
         return resolution.resolved_task or original_reply
-    if prompt.kind == "clarify_outcome":
-        if not resolution.selected_action:
-            return resolution.resolved_task
-        granularity = (
-            f" CONFIRMED_GRANULARITY={resolution.selected_granularity}."
-            if resolution.selected_granularity
-            else ""
-        )
-        return (
-            f"CONFIRMED_OUTCOME_ACTION={resolution.selected_action}.{granularity} "
-            "Explain the confirmed supported outcome and recommend its workflow. "
-            "Do not execute it yet."
-        )
-    if prompt.alternative_action:
-        granularity = (
-            f" CONFIRMED_GRANULARITY={prompt.alternative_granularity}."
-            if prompt.alternative_granularity
-            else ""
-        )
-        return (
-            f"CONFIRMED_OUTCOME_ACTION={prompt.alternative_action}.{granularity} "
-            "Explain the confirmed supported outcome and recommend its workflow. "
-            "Do not execute it yet."
-        )
     selected_action = resolution.selected_action or prompt.continuation_action
     if not selected_action:
         return None
@@ -590,11 +371,9 @@ def resolve_next_turn_input(
     looks_like_path = bool(
         re.search(r"[/\\]|\.(?:tsv|tab|txt|csv|gmt|npy)$", stripped, flags=re.IGNORECASE)
     )
-    continuation = (
-        f"PREVIOUS_ACTION={selected_action}. Continue the recommended "
-        f"{_workflow_name(selected_action)} workflow. The user accepted "
-        "the previous capability recommendation."
-    )
+    # The turn's words; which workflow continues travels as the typed WorkflowContinuation (stage 2: no
+    # PREVIOUS_ACTION marker for code to read back).
+    continuation = f"{continuation_message(selected_action)} The user picked it from the options offered."
     if prompt.required_fields:
         continuation += (
             " Registered pipeline input roles: "
@@ -627,8 +406,6 @@ def build_workflow_continuation(
         resolution.kind != "accept_workflow"
         or not prompt.allow_workflow_continuation
         or not context.allow_workflow_continuation
-        or prompt.kind == "clarify_outcome"
-        or prompt.alternative_action
     ):
         return None
     action = resolution.selected_action or prompt.continuation_action
@@ -668,10 +445,11 @@ def build_workflow_continuation(
 def with_prior_inputs(
     task: str, continuation: WorkflowContinuation | None, context: FollowUpContext,
 ) -> tuple[str, WorkflowContinuation | None]:
-    """*task* with the input files the earlier request named for the continued workflow, as discovered values.
+    """The continuation with the input files the earlier request named for the continued workflow, as found values.
 
-    The planner trusts a path only when it is in the turn's text, and a role read from the words (not role=path)
-    is the user's to confirm, as it would be in a fresh request with the same words.
+    A role read from the words (not role=path) is the user's to confirm, as it would be in a fresh request with the
+    same words: the files are named in the turn's words and travel as `WorkflowContinuation.carried`, which the
+    planner shows as found (stage 2: before, CARRIED_DISCOVERED_FIELD markers in the text said which were found).
     """
     if continuation is None:
         return task, continuation
@@ -679,11 +457,10 @@ def with_prior_inputs(
              if field not in continuation.parameters and path not in task}
     if not found:
         return task, continuation
-    task = (task + " Inputs named in the earlier request: "
-            + "; ".join(f"{field} is {path}" for field, path in found.items()) + ". "
-            + " ".join(f"CARRIED_DISCOVERED_FIELD={field}." for field in found))
-    # The continuation is checked against the turn's text, so it carries the same text.
-    return task, continuation.model_copy(update={"task": routing_window(task)})
+    # The paths stay in the turn's words too (the planner binds a workflow's own role from them, e.g. PORCUPINE's
+    # sample network from "network_file is ..."); the continuation is checked against the turn's text.
+    task += " Inputs named in the earlier request: " + "; ".join(f"{field} is {path}" for field, path in found.items()) + "."
+    return task, continuation.model_copy(update={"task": routing_window(task), "carried": found})
 
 
 def _prior_inputs(action: str, prior: str) -> dict[str, str]:

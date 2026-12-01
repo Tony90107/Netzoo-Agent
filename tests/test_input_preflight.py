@@ -15,7 +15,6 @@ from netzoo_agent_core.contracts import PlanEvaluationResult  # noqa: E402
 from netzoo_agent_core.data.tables import _inspect_panda_inputs_impl  # noqa: E402
 from netzoo_agent_core.data.gene_validation import GeneCache, GeneRecord  # noqa: E402
 from netzoo_agent_core.data.preflight import validate_workflow_inputs  # noqa: E402
-from netzoo_agent_core.routing.capability import apply_input_preflight_intent  # noqa: E402
 from netzoo_agent_core.tool_adapters import inspect_netzoo_inputs  # noqa: E402
 from workflow_registry import executor_arguments  # noqa: E402
 
@@ -141,36 +140,6 @@ def test_valid_explicit_inputs_pass_preflight_and_execute_rechecks_contents(
     assert result.execute_once is False
     assert "final input validation failed" in result.message
     assert "motif" in result.message.casefold()
-
-
-def test_input_only_panda_preflight_does_not_require_output_file(tmp_path, monkeypatch):
-    monkeypatch.setattr("netzoo_agent_core.settings.TEST_DATA_MODE", True)
-    expression, motif, ppi = _valid_panda_files(tmp_path)
-    monkeypatch.setenv("NETZOO_GENE_CACHE_PATH", str(tmp_path / "gene.sqlite3"))
-    monkeypatch.setenv("NETZOO_GENE_ONLINE_LOOKUP", "off")
-    task = (
-        "請執行 PANDA input preflight。"
-        f" expression_file={expression} motif_file={motif} ppi_file={ppi}"
-        " 只回報驗證結果，不要執行 PANDA。"
-    )
-    decision = TaskDecision(
-        action="no_tool",
-        in_scope=True,
-        should_execute=False,
-        intent_type="answer_question",
-        confidence=0.9,
-        reason="The request looks informational.",
-        expression_file=str(expression),
-        motif_file=str(motif),
-        ppi_file=str(ppi),
-    )
-
-    routed = apply_input_preflight_intent(decision, task)
-    plan = build_workflow_plan(routed, task)
-
-    assert plan.status == "ready"
-    assert [step.action for step in plan.steps] == ["inspect_inputs"]
-    assert plan.decision["output_file"] is None
 
 
 def test_expression_header_and_identifier_namespace_are_code_owned_observations(

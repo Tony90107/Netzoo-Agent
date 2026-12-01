@@ -8,11 +8,9 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
-from netzoo_agent_core.graph import capability_check_call  # noqa: E402
 from netzoo_agent_core.graph.lean_call import reading_cap, reasoning_model  # noqa: E402
 
 
@@ -24,14 +22,3 @@ def test_reasoning_and_free_models_get_at_least_6000():
     assert reasoning_model("openai/gpt-4o-mini,particle-ai/particle-1")
 
 
-def test_the_check_gets_its_own_cap_when_it_shares_a_reasoning_model(monkeypatch):
-    monkeypatch.setenv("OPENROUTER_CAPABILITY_MODEL", "particle-ai/particle-1")
-    monkeypatch.delenv("OPENROUTER_CAPABILITY_MAX_TOKENS", raising=False)
-    built = []
-    monkeypatch.setattr(capability_check_call, "_own_llm", lambda model, cap: built.append((model, cap)) or "own")
-    shared = SimpleNamespace(study_purpose_llm="shared", semantic_model_name="particle-ai/particle-1")
-    assert capability_check_call._check_model(shared) == ("particle-ai/particle-1", "own")
-    assert built == [("particle-ai/particle-1", 16000)]
-    monkeypatch.setenv("OPENROUTER_CAPABILITY_MODEL", "openai/gpt-4o-mini")
-    same = SimpleNamespace(study_purpose_llm="shared", semantic_model_name="openai/gpt-4o-mini")
-    assert capability_check_call._check_model(same) == ("openai/gpt-4o-mini", "shared")  # not a reasoning model

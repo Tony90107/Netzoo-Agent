@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[4]
 CODE_ROOT = Path(os.environ.get("REPLAY_CODE_ROOT") or ROOT)
 sys.path.insert(0, str(CODE_ROOT / "scripts"))
 
-from evaluate_routing import ProjectPolicyLoader  # noqa: E402
+from netzoo_agent_core.policy import ProjectPolicyLoader  # noqa: E402
 from netzoo_agent_core.cli.follow_up import build_next_turn_prompt  # noqa: E402
 from netzoo_agent_core.contracts import HumanMessage, TaskDecision  # noqa: E402
 from netzoo_agent_core.graph.response import respond  # noqa: E402

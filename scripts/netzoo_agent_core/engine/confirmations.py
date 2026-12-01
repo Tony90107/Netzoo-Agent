@@ -8,10 +8,10 @@ output path, the organism, a setting) are there as they were when the plan was m
 
 from __future__ import annotations
 
-from ..cli.clarification import input_confirmation
+from ..cli.clarification import clarification_continuation, input_choice, input_confirmation
 from ..lean.request_facts import FOLLOW_UP
 
-__all__ = ["confirm_inputs"]
+__all__ = ["choose_inputs", "confirm_inputs"]
 
 PREVIOUS_GOAL = "Previous NetZoo goal: "
 
@@ -19,6 +19,19 @@ PREVIOUS_GOAL = "Previous NetZoo goal: "
 def confirm_inputs(state, plan, answer: str, *, approved: bool) -> str:
     """Record the user's answer to `plan`'s files on `state` and return the turn's message."""
     state.pending_confirmation = input_confirmation(plan, answer, approved=approved)
+    return _message(state, answer)
+
+
+def choose_inputs(state, plan, assignments: dict[str, str], answer: str) -> str:
+    """Record what the user chose for the inputs `plan` still missed (repair 4.2) and return the turn's message. The
+    STRING download (outside the six packages) keeps its text continuation, which the older path reads."""
+    if (plan.decision or {}).get("action") == "download_string":
+        return clarification_continuation(plan, assignments)
+    state.pending_confirmation = input_choice(plan, assignments)
+    return _message(state, answer)
+
+
+def _message(state, answer: str) -> str:
     request = next((str(message.content) for message in reversed(state.conversation)
                     if getattr(message, "type", "") in {"human", "user"}), "")
     if not request:

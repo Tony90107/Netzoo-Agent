@@ -31,21 +31,6 @@ _GENERIC_HANDOFF_PATTERN = re.compile(
     r"交給|串接|轉交|下游|輸出.{0,10}(?:交給|轉交))",
     re.IGNORECASE,
 )
-_SAMPLE_SPECIFIC_PATTERN = re.compile(
-    r"(?:sample[- ]specific|per[- ]sample|each\s+sample|"
-    r"每個樣本|各自|樣本各自|每一個樣本)",
-    re.IGNORECASE,
-)
-_GENE_COEXPRESSION_PATTERN = re.compile(
-    r"(?:"
-    r"(?:gene[- ](?:gene|by[- ]gene)|gene.?gene).{0,80}?"
-    r"(?:co[- ]?expression|coexpression|共同表現|共表現)"
-    r"|"
-    r"(?:co[- ]?expression|coexpression|共同表現|共表現).{0,80}?"
-    r"(?:gene[- ](?:gene|by[- ]gene)|gene.?gene)"
-    r")",
-    re.IGNORECASE,
-)
 
 
 def explicit_bonobo_handoff_requested(task: str) -> bool:
@@ -64,28 +49,6 @@ def explicit_bonobo_handoff_requested(task: str) -> bool:
             and generic_handoff.start() > bonobo.end()
         )
     )
-
-
-def sample_specific_coexpression_handoff_requested(task: str) -> bool:
-    """Recognize an unnamed sample-specific co-expression handoff request.
-
-    This deliberately does not select a producer.  It only identifies the
-    multi-stage shape so the response layer can explain a downstream schema
-    boundary instead of claiming that the first-stage result is unsupported.
-    Explicit BONOBO requests continue through the typed BONOBO handoff path.
-    """
-    if _BONOBO_PATTERN.search(task) is not None:
-        return False
-    sample_specific = _SAMPLE_SPECIFIC_PATTERN.search(task)
-    coexpression = _GENE_COEXPRESSION_PATTERN.search(task)
-    if sample_specific is None or coexpression is None:
-        return False
-    source_end = max(sample_specific.end(), coexpression.end())
-    chain = _CHAIN_PATTERN.search(task, source_end)
-    if chain is None:
-        return False
-    consumer = _CONSUMER_PATTERN.search(task, chain.start())
-    return consumer is not None
 
 
 def _named_consumer_action(task: str, registry: Mapping[str, object]) -> str | None:
@@ -195,5 +158,4 @@ def build_bonobo_handoff(
 __all__ = [
     "build_bonobo_handoff",
     "explicit_bonobo_handoff_requested",
-    "sample_specific_coexpression_handoff_requested",
 ]

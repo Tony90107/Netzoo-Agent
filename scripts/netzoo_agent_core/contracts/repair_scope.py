@@ -18,11 +18,10 @@ itself in `artifact_semantics`.
 from __future__ import annotations
 
 from collections.abc import Iterable
-import re
 
 __all__ = [
-    "DIMENSION_BY_FIELD", "FIELD_BY_DIMENSION", "Issue", "NO_OUTCOME_FIELDS",
-    "OUTCOME_FIELDS", "permitted_fields", "issues_for_hypothesis", "support_repair_pairs",
+    "DIMENSION_BY_FIELD", "Issue", "NO_OUTCOME_FIELDS",
+    "OUTCOME_FIELDS", "permitted_fields",
 ]
 
 #: Every field of `RequestedOutcome` a review may be permitted to change. A rule
@@ -45,7 +44,6 @@ DIMENSION_BY_FIELD = {
     "granularity": "granularity",
     "selection_tags": "selection_tag",
 }
-FIELD_BY_DIMENSION = {v: k for k, v in DIMENSION_BY_FIELD.items()}
 
 #: A rule about the evidence rather than the outcome. Nothing in the outcome was
 #: questioned, so nothing in it may be rewritten.
@@ -93,20 +91,3 @@ def permitted_fields(issues: Iterable[str]) -> frozenset[str]:
     return frozenset(fields)
 
 
-def issues_for_hypothesis(issues: Iterable[str], index: int) -> tuple[str, ...]:
-    """Keep declarations intact and never borrow another hypothesis's authority."""
-    return tuple(
-        issue for issue in issues
-        if (match := re.match(r"hypothesis\[(\d+)\]\.", str(issue))) is None
-        or int(match[1]) == index
-    )
-
-
-def support_repair_pairs(issues: Iterable[str]) -> frozenset[tuple[str, str]]:
-    """Citation repair licenses only the exact failed dimension/value pair."""
-    pairs = set()
-    for issue in issues:
-        match = re.search(r"(?:ungrounded|missing)_evidence:([a-z_]+)=(.+)$", str(issue))
-        if match:
-            pairs.add((match[1], match[2]))
-    return frozenset(pairs)

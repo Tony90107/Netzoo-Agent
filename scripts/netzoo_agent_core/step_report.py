@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-__all__ = ["StepReporter", "stage_lines"]
+__all__ = ["StepReporter",]
 
 QUIET_NODES = {"apply_project_policy", "retrieve_memory", "consolidate_memory", "cli"}
 
@@ -301,16 +301,6 @@ def _step_label(node: str, rows: list[dict]) -> str:
         what = "the workflow" if not names else names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
         return f"Ran {what}"
     return STEP_LABELS.get(node, _spelled(node))
-
-
-def stage_lines(node: str, rows: list[dict]) -> list[str]:
-    """The finding-and-basis lines for one finished step, from its events in order."""
-    details: list[str] = []
-    for index, row in enumerate(rows):
-        details.extend(event_lines(row["type"], row["payload"], rows[:index]))
-    if line := _model_call_line([r["payload"] for r in rows if r["type"] == "llm.completed"]):
-        details.append(line)
-    return details
 
 
 def event_lines(kind: str, payload: dict, earlier: list[dict]) -> list[str]:

@@ -130,18 +130,3 @@ def test_anything_that_is_not_a_clean_mirror_stays_an_error(value):
     assert ["input_artifacts", 0] == list(raised.value.errors()[0]["loc"])
 
 
-def test_the_repair_message_labels_constraints_as_schema_not_values():
-    from netzoo_agent_core.interpretation.semantic_repair import repair_feedback
-
-    expected = repair_feedback(
-        {"outcome_hypotheses": [{"outcome": {"operation": "analyze",
-                                             "artifact_type": "sample_cluster_assignment",
-                                             "granularity": "aggregate"},
-                                 "confidence": 0.9, "evidence": []}]},
-        ("hypothesis[0].missing_current_input:mutation_matrix",),
-        "我有一份 DNA 突變資料，想對病患分群。",
-    )[0]["expected"]
-
-    note = expected["field_constraints_note"].casefold()
-    assert "not values" in note
-    assert "outcome" in note

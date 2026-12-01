@@ -15,7 +15,9 @@ from ..settings import INPUT_ROLE_FIELDS, OUTPUT_ROLE_FIELDS
 
 __all__ = ["recheck_task"]
 
-_MARKERS = ("PREVIOUS_ACTION=", "CONFIRMED_", "SELECTED_FIELD=", "CARRIED_DISCOVERED_FIELD=")
+# Turns the app wrote, not the user's goal: a picked workflow ("Continue with the X workflow.") and an older session's
+# marker text.
+_MARKERS = ("Continue with the ", "PREVIOUS_ACTION=", "CONFIRMED_", "SELECTED_FIELD=", "CARRIED_DISCOVERED_FIELD=")
 _EXTENSIONS = r"(?:tsv|tab|txt|csv|gmt|npy|h5|hdf|gz)"
 # A path from a root may hold spaces, typed or escaped by a terminal drop ("/Users/me/LLM AGENT/expr.tsv",
 # "LLM\ AGENT"); it ends at the first data file name, so words after it are not part of it.
@@ -48,13 +50,6 @@ def _wizard_answer(text: str, plan=None) -> bool:
                 return False
             remaining = remaining.lstrip(" \t\r\n,;")
         return True
-    if plan is not None and "lioness_mode" in plan.missing_inputs:
-        from workflow_registry import ACTION_DEFINITIONS, registered_actions_for_family
-
-        choices = {name.casefold() for action in registered_actions_for_family("lioness")
-                   for name in (action, ACTION_DEFINITIONS[action].workflow)}
-        if cleaned.casefold() in choices:
-            return True
     match = re.fullmatch(r"(?:use\s+)?(" + _VALUE + r")(?:\s+please)?", text.strip().rstrip("。."), re.I)
     if match is None:
         return False

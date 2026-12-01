@@ -604,16 +604,17 @@ def test_complete_bundle_selection_submits_all_inputs_atomically():
     ) == 0
 
     invocation = runtime.invoke_graph_turn_func.call_args.args[1]
-    submitted = invocation["messages"][-1].content
+    # Repair 4.2: the bundle the user picked is data beside the words (contracts.InputConfirmation), not marker text.
+    chosen = invocation["input_confirmation"]
     for field_name in (
         "expression_file",
         "motif_file",
         "ppi_file",
         "mirna_file",
     ):
-        assert f"{field_name} is data/study-a/{field_name}.tsv" in submitted
-        assert f"SELECTED_FIELD={field_name}" in submitted
-        assert f"data/study-b/{field_name}.tsv" not in submitted
+        assert chosen["inputs"][field_name] == f"data/study-a/{field_name}.tsv"
+        assert field_name in chosen["selected"]
+    assert "study-b" not in str(chosen["inputs"]) and "SELECTED_FIELD" not in invocation["messages"][-1].content
 
 
 def test_custom_bundle_mode_opens_field_wizard_and_allows_explicit_composition():
@@ -630,11 +631,9 @@ def test_custom_bundle_mode_opens_field_wizard_and_allows_explicit_composition()
 
     prompts = [call.args[0] for call in runtime.input_func.call_args_list]
     assert any("Custom input composition" in prompt for prompt in prompts)
-    submitted = runtime.invoke_graph_turn_func.call_args.args[1]["messages"][-1].content
-    assert "expression_file is data/study-a/expression_file.tsv" in submitted
-    assert "motif_file is data/study-b/motif_file.tsv" in submitted
-    assert "ppi_file is data/study-a/ppi_file.tsv" in submitted
-    assert "mirna_file is data/study-b/mirna_file.tsv" in submitted
+    chosen = runtime.invoke_graph_turn_func.call_args.args[1]["input_confirmation"]["inputs"]
+    assert chosen == {"expression_file": "data/study-a/expression_file.tsv", "motif_file": "data/study-b/motif_file.tsv",
+                      "ppi_file": "data/study-a/ppi_file.tsv", "mirna_file": "data/study-b/mirna_file.tsv"}
 
 
 def _preference_confirmation_plan() -> WorkflowPlan:
@@ -672,7 +671,8 @@ def test_single_component_absolute_path_resolves_clarification():
     ) == 0
     runtime.invoke_graph_turn_func.assert_called_once()
     invocation = runtime.invoke_graph_turn_func.call_args.args[1]
-    assert "output_dir is /output" in invocation["messages"][-1].content
+    assert invocation["input_confirmation"]["decision"]["output_dir"] == "/output"
+    assert invocation["input_confirmation"]["provided"]["output_dir"] == "/output"
 
 
 def test_path_clarification_disables_immediate_menu(monkeypatch):
@@ -691,9 +691,7 @@ def test_path_clarification_disables_immediate_menu(monkeypatch):
         SimpleNamespace(task=None, keep_session=False), runtime
     ) == 0
     assert reader.read.call_args_list[0].kwargs["menu_enabled"] is False
-    assert "output_dir is /output" in runtime.invoke_graph_turn_func.call_args.args[1][
-        "messages"
-    ][-1].content
+    assert runtime.invoke_graph_turn_func.call_args.args[1]["input_confirmation"]["decision"]["output_dir"] == "/output"
 
 
 def test_recommended_follow_up_without_path_enables_immediate_menu(monkeypatch):
@@ -855,41 +853,8 @@ def test_run_follow_up_enters_selected_workflow_planning_without_reclassificatio
 
     second_invocation = runtime.invoke_graph_turn_func.call_args_list[1].args[1]
     submitted = second_invocation["messages"][-1].content
-    assert "PREVIOUS_ACTION=run_lioness_puma" in submitted
+    assert submitted.startswith("Continue with the LIONESS-PUMA workflow.")  # the workflow travels typed (stage 2)
+    assert second_invocation["workflow_continuation"]["action"] == "run_lioness_puma"
     assert "CONFIRMED_OUTCOME_ACTION" not in submitted
 
 
-def test_sample_specific_guidance_transcript_preserves_context_and_single_owner_output(
-    capsys,
-):
-    conversation = importlib.import_module("netzoo_agent_core.cli.conversation")
-    goal = "Which tools produce sample-specific miRNA networks?"
-    follow_up = "What format should the motif prior use?"
-    resolver = _resolved_reply_sequence("needs_detail", "follow_up")
-    runtime = _fake_cli_runtime(
-        invoke_error=[
-            _rendered_guidance_result(goal),
-            _rendered_guidance_result(follow_up),
-        ],
-        interactive_answers=[goal, "certainly", follow_up, "exit"],
-        reply_resolver=resolver,
-    )
-
-    assert conversation.run_conversation(
-        SimpleNamespace(task=None, keep_session=False), runtime
-    ) == 0
-
-    output = capsys.readouterr().out
-    assert output.index("PUMA") < output.index("LIONESS-PUMA")
-    assert output.count("No files were inspected and no analysis ran.") == 2
-    assert "If you need to start" not in output
-    assert "Please enter a concrete follow-up question" not in output
-    assert runtime.invoke_graph_turn_func.call_count == 2
-    assert resolver.resolve.call_count == 2
-    second_invocation = runtime.invoke_graph_turn_func.call_args_list[1].args[1]
-    submitted = second_invocation["messages"][-1].content
-    assert "Previous NetZoo goal:" in submitted
-    assert f"User follow-up: {follow_up}" in submitted
-    prompts = [call.args[0] for call in runtime.input_func.call_args_list]
-    assert any("Enter a follow-up question" in prompt for prompt in prompts)
-    assert all("Reply yes" not in prompt for prompt in prompts)

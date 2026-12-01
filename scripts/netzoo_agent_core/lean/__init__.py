@@ -64,7 +64,7 @@ needs or gives, how methods differ or how to proceed gets an answer written by a
 contracts and integration docs of the workflows it is about (`explain_context`). A DO lists the settings the request
 gave and every default used, and what the files will be checked for before a run (`plan_notes`).
 
-The tool descriptions are the system's own registry text (graph.jev_guard_call.registry_text) plus each workflow's
+The tool descriptions are the system's own registry text (netzoo_agent_core.registry_text) plus each workflow's
 input checks from workflows/*.yaml. Nothing here runs anything: the result is a decision for the planner.
 """
 
@@ -126,7 +126,7 @@ def _six_preparation_line(name: str, line: str) -> str:
     lists all five methods (2026-11-30, user: all five usable), SNAIL the default."""
     from workflow_registry import ACTION_DEFINITIONS
 
-    from ..graph.jev_guard_call import _defaults, _workflow_names
+    from ..registry_text import _defaults, _workflow_names
     from ..normalization_request import CHAINABLE_ACTIONS, METHOD_OPTION_LINES
     from ..prior_request import PRIOR_CONSUMERS
 
@@ -150,7 +150,7 @@ def tools_text() -> str:
 
 @lru_cache(maxsize=2)
 def _tools_text(which: str) -> str:
-    from ..graph.jev_guard_call import registry_text
+    from ..registry_text import registry_text
 
     lines = []
     for line in registry_text().split("\n"):

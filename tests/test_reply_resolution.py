@@ -18,9 +18,6 @@ from netzoo_agent_core.contracts import (  # noqa: E402
     ReplyIntentDecision,
     WorkflowConversationFact,
 )
-from netzoo_agent_core.interpretation.extraction import (  # noqa: E402
-    is_versioned_documentation_request,
-)
 
 
 def _context(*, continuation_action=None, expected_field=None):
@@ -176,7 +173,7 @@ def test_accepted_contextual_workflow_enters_planning_instead_of_guidance():
     )
 
     assert task is not None
-    assert "PREVIOUS_ACTION=run_lioness_puma" in task
+    assert task.startswith("Continue with the LIONESS-PUMA workflow.")  # words; the workflow travels typed
     assert "CONFIRMED_OUTCOME_ACTION" not in task
 
 
@@ -262,17 +259,6 @@ def test_bare_acknowledgement_still_does_not_answer_a_clarification():
     )
 
     assert result.resolution.kind == "needs_detail"
-
-
-def test_context_wrapper_does_not_invent_a_current_documentation_request():
-    model = Mock()
-    model.invoke.return_value = _decision("follow_up")
-
-    result = ContextualReplyResolver.for_test(model).resolve(
-        _context(), "What format should the motif prior use?", None, "run-1"
-    )
-
-    assert is_versioned_documentation_request(result.resolution.resolved_task) is False
 
 
 def test_reply_prompt_treats_questions_about_trusted_workflow_facts_as_follow_ups():

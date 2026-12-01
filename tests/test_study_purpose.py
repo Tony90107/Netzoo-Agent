@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 from typing import get_args
 
 import pytest
@@ -20,23 +19,13 @@ ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(Path(__file__).parent))
 
-from langchain_core.messages import AIMessage  # noqa: E402
-from netzoo_agent_core.contracts import TaskDecision  # noqa: E402
-from netzoo_agent_core.graph import router_invocation  # noqa: E402
 from netzoo_agent_core.interpretation.practical_notes import practical_notes  # noqa: E402
-from netzoo_agent_core.interpretation.study_purpose_notes import with_study_purpose_reply  # noqa: E402
 from netzoo_agent_core.routing.study_purpose import Claim, study_purpose, timepoint_count  # noqa: E402
-from test_reply_cards import respond_and_card  # noqa: E402
 from workflow_registry import CLAIM_SUPPORT, OUTPUT_CAPABILITIES, UNSUPPORTED_CLAIMS  # noqa: E402
 
 MINIMAL_PAIRS = ROOT / "tests" / "fixtures" / "logs" / "minimal-pairs-2026-10-04"
 PROMPTS = json.loads((MINIMAL_PAIRS / "prompts.json").read_text())
 RECORDED = json.loads((MINIMAL_PAIRS / "out" / "s1-decisions.json").read_text())
-
-
-def _reply(key):
-    item = RECORDED[key]
-    return respond_and_card(item["prompt"], TaskDecision.model_validate(item["decision"]))
 
 
 # -- witnesses -----------------------------------------------------------------
@@ -123,68 +112,6 @@ def test_only_the_global_table_states_a_gap():
 
 # -- replies (recorded Log 341 decisions) ------------------------------------------
 
-def test_a_cohort_change_question_gets_the_comparison_step_above_the_question():
-    text, _, card = _reply("A1-1")
-    block = text.split("For your question (", 1)[1]
-    assert block.startswith('"We want to know whether the regulatory network changes after treatment across the cohort."')
-    assert "- **PANDA**, **PUMA** — Build one network for each time point" in block
-    assert "does not use the pairing" in block
-    assert text.index("For your question") < text.index("These all fit; to choose")
-    assert any(point.startswith("Your question: whether the groups or time points differ") for point in card.points)
-
-
-def test_two_readings_get_no_purpose_paragraph():
-    text, _, _ = _reply("A1-3")
-    assert "For your question" not in text
-
-
-def test_a_per_patient_change_gets_the_per_patient_step_and_the_paired_sample_count():
-    text, _, _ = _reply("A2-1")
-    assert "(for your 24 patients × 2 samples each = 48 samples, 49 PANDA runs)" in text
-    assert "measures how much that individual changed" in text
-    assert text.count("not statistically independent") == 1
-
-
-def test_a_causal_claim_is_answered_first_and_the_tie_no_longer_says_all_fit():
-    text, _, card = _reply("A4-1")
-    first = text.split("\n\n", 1)[0]
-    assert first.startswith('About "We want to show that the treatment itself causes changes in gene regulation.": ')
-    assert "cannot separate the treatment's effect from time" in first
-    assert "These all fit" not in text
-    assert "These fit the result you described, but none can show that one thing causes another" in text
-    assert any(row.label == "Show that one thing causes another" for row in card.unavailable)
-
-
-def test_a_two_group_coexpression_question_names_cobras_group_component():
-    text, _, _ = _reply("B1-1")
-    assert "- **COBRA** — Put the group label in COBRA's design matrix" in text
-    assert "Deciding which gene pairs differ beyond chance is a separate analysis." in text
-
-
-def test_a_prediction_request_that_failed_validation_gets_the_gap_not_could_not_validate():
-    text, kind, card = _reply("B3-1")
-    assert kind == "unresolved"
-    assert "could not validate" not in text.casefold()
-    assert text.startswith('About "We want a model that predicts whether a new patient will respond.": '
-                           "No registered workflow builds a model")
-    assert text.endswith("No files were inspected and no analysis ran.")
-    assert card.headline == "No registered workflow can do this: predict outcomes for new samples."
-
-
-@pytest.mark.parametrize("key", ["A0-1", "A0-2", "A5-1", "B2-1"])
-def test_requests_without_a_stated_conclusion_keep_their_reply(key, monkeypatch):
-    text, _, _ = _reply(key)
-    from netzoo_agent_core.graph import response
-    monkeypatch.setattr(response, "with_study_purpose_reply", lambda result, state, reply: result)
-    baseline, _, _ = _reply(key)
-    assert text == baseline
-
-
-def test_other_reply_kinds_are_untouched():
-    result = {"messages": [AIMessage(content="Summary.")], "reply_kind": "response_model"}
-    state = {"messages": [], "decision": {}}
-    assert with_study_purpose_reply(result, state, None) is result
-
 
 def test_the_paired_count_never_counts_individuals_as_samples_without_a_number_each():
     task = "We followed 15 patients longitudinally; build per-patient networks."
@@ -192,19 +119,6 @@ def test_the_paired_count_never_counts_individuals_as_samples_without_a_number_e
     assert "count samples, not patients: each of your 15 patients gives more than one sample" in note
     unpaired = practical_notes("run_lioness_panda", "We have 40 patients; one network each.")[0]
     assert "(for your 40 patients, 41 PANDA runs)" in unpaired
-
-
-def test_without_the_call_the_words_are_read_and_traced():
-    # Log 355: the witness event moved into the study-purpose call's fallback.
-    from netzoo_agent_core.graph.study_purpose_call import invoke_study_purpose
-    from netzoo_agent_core.contracts import LLMUsage
-
-    events = []
-    context = SimpleNamespace(recorder=SimpleNamespace(append=lambda run, name, node, data: events.append((name, data))))
-    entry, usage, _ = invoke_study_purpose(context, {}, PROMPTS["A4"], LLMUsage(), [])
-    assert entry["source"] == "witness" and entry["design"] == "paired" and entry["claims"][0][0] == "causal"
-    assert events[0][0] == "routing.study_purpose_detected" and events[0][1]["reason"] == "not_configured"
-    assert usage.calls == []
 
 
 # -- PN: a negation after a conclusion witness (Log 346) ------------------------------

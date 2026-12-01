@@ -17,7 +17,6 @@ from .data.dimension_reduction import METHOD_LABELS
 
 __all__ = ["METHOD_WORDS", "build_dimred_decision", "methods_named", "read_settings", "request_paths"]
 
-STEP = "DIMENSION-REDUCTION"
 METHOD_WORDS = {
     "pca": re.compile(r"(?<![A-Za-z0-9])PCA(?![A-Za-z0-9])|principal[- ]component|主成分", re.I),
     "tsne": re.compile(r"(?<![A-Za-z0-9])t[- _]?SNE(?![A-Za-z0-9])", re.I),

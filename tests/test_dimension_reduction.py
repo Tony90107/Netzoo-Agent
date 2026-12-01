@@ -154,7 +154,8 @@ def test_several_methods_named_are_asked_which_runs_first():
 
 def test_after_lioness_the_networks_are_the_table_and_the_typed_text_carries_them():
     from netzoo_agent_core.cli.chain_steps import next_parameters, produced_input
-    from netzoo_agent_core.cli.follow_up import chain_next_task
+    from netzoo_agent_core.cli.follow_up import chain_next, chain_next_task
+    from netzoo_agent_core.contracts.interaction import ContextualReplyResolution
     from netzoo_agent_core.contracts.state import NextTurnPrompt
     from test_lean_graph import form, run
 
@@ -168,7 +169,8 @@ def test_after_lioness_the_networks_are_the_table_and_the_typed_text_carries_the
     task = chain_next_task(prompt)
     assert "DIMENSION-REDUCTION.table_file=outputs/x/lioness.txt;" in task
     assert "DIMENSION-REDUCTION.reduction_method=umap;" in task
-    result, _ = run(task, form())
+    chain = chain_next(prompt, ContextualReplyResolution(kind="accept_workflow", reason="continue"), task)
+    result, _ = run(task, form(), chain_next=chain.model_dump())  # the step travels typed (stage 2)
     decision = TaskDecision.model_validate(result["decision"])
     assert decision.action == "reduce_dimensions" and decision.reduction_method == "umap"
     assert decision.table_file == "outputs/x/lioness.txt"

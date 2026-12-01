@@ -29,7 +29,7 @@ from __future__ import annotations
 from workflow_registry import RUN_ACTIONS
 
 from .. import settings
-from ..contracts.interaction import MethodComparison, WorkflowContinuation
+from ..contracts.interaction import WorkflowContinuation
 from ..contracts.planning import WorkflowPlan
 from ..contracts.state import (
     AgentTurnInterrupted,
@@ -37,7 +37,6 @@ from ..contracts.state import (
     LLMUsage,
     NextTurnPrompt,
 )
-from ..framework_compat import HumanMessage
 from ..planning_audit import write_planning_audit
 from ..presentation import _clear_transient_trace, _trace, _ui_text
 from ..session import (
@@ -49,30 +48,27 @@ from ..session_outputs import session_output_scope
 from ..routing_window import routing_window
 from ..settings import INPUT_ROLE_FIELDS, OUTPUT_ROLE_FIELDS
 from ..cli.clarification import (
-    bundle_clarification_continuation,
-    clarification_continuation,
+    bundle_assignments,
     clarification_prompt,
     custom_clarification_prompt,
     input_confirmation_prompt,
     parse_clarification_assignments,
     preference_confirmation_prompt,
     preference_continuation,
-    resolve_clarification,
 )
 from ..cli.follow_up import (
-    build_follow_up_context, build_next_turn_prompt, build_workflow_continuation, with_prior_inputs,
+    build_follow_up_context, build_next_turn_prompt, build_workflow_continuation, chain_next, with_prior_inputs,
     follow_up_returns_to_main, initial_next_turn_prompt,
     render_next_turn_prompt,
     resolve_next_turn_input,
 )
 from ..cli.slash_commands import handle_slash_command, render_mode_prompt
-from .confirmations import confirm_inputs
+from .confirmations import choose_inputs, confirm_inputs, input_confirmation
 from .user_text import user_words
 from .recheck import _is_question, _wizard_answer, recheck_task
 from .choices import (
     accepted,
     chosen_option,
-    confirmed_outcome_task,
     execution_continuation,
     follow_up_task,
     trusted_actions,
@@ -81,6 +77,7 @@ from .state import ConversationState, PreviewState
 from .task_updates import after_turn, reply_answers, unanswered_round
 from .transcript_archive import compact_and_archive
 from .view import Event, Prompt, Stop, Turn
+from ..framework_compat import HumanMessage
 
 __all__ = ["ConversationMachine"]
 
@@ -299,7 +296,8 @@ class ConversationMachine:
         task = state.execution_confirmation_task
         state.execution_confirmation_task = None
         state.pending_execute_once = True
-        if state.preview is not None:
+        if state.preview is not None:  # the previewed plan's own decision and approved files, as data (repair F1)
+            state.pending_confirmation = input_confirmation(state.preview.plan, "y", approved=True)
             action = state.preview.plan.decision["action"]
             if action in RUN_ACTIONS:
                 state.pending_continuation = execution_continuation(
@@ -454,11 +452,9 @@ class ConversationMachine:
                     state.custom_input_selection = True
                     state.clarification_selections = {}
                     return []
-                task = bundle_clarification_continuation(plan, answer)
+                task = choose_inputs(state, plan, bundle_assignments(plan, answer), answer)
                 state.custom_input_selection = False
                 state.clarification_selections = {}
-            elif "lioness_mode" in plan.missing_inputs:
-                task = resolve_clarification(plan, answer)
             else:
                 state.clarification_selections = parse_clarification_assignments(
                     plan,
@@ -473,7 +469,7 @@ class ConversationMachine:
                 ]
                 if still_missing:
                     return []
-                task = clarification_continuation(plan, state.clarification_selections)
+                task = choose_inputs(state, plan, state.clarification_selections, answer)
                 state.clarification_selections = {}
         except ClarificationInputError as error:
             return [
@@ -506,14 +502,9 @@ class ConversationMachine:
             return [Event("notice", _ui_text("Outputs from this run:") + "\n"
                           + "\n".join(f"  {path}" for path in paths))]
         action = option.get("action")
-        if resolution in {"confirm_workflow", "plan_workflow"}:
+        if resolution == "plan_workflow":
             if action not in trusted_actions(state.reply_card, state.next_prompt, state.follow_up_context):
                 return [_notice("That option no longer matches this conversation. Describe what you want instead.")]
-        if resolution == "confirm_workflow":
-            task = confirmed_outcome_task(action, option.get("granularity"))
-            state.reply_card = None
-            return self._accept_task(task)
-        if resolution == "plan_workflow":
             decision = accepted(action)
             task = resolve_next_turn_input(state.next_prompt, decision, option["answer"])
             if not task:
@@ -536,16 +527,6 @@ class ConversationMachine:
             self._ensure_run()  # the binding is traced on the run the answer continues
             reply_answers(state, self.runtime.recorder, option["answer"], "follow_up")
         task = follow_up_task(state.follow_up_context, option["answer"])
-        if resolution == "compare_workflows":
-            # The answer text is what the transcript shows; which workflows are compared travels as typed
-            # state (Log 302). An invalid list is an ordinary follow-up, as before.
-            try:
-                state.pending_comparison = MethodComparison(
-                    actions=list(option.get("compare_actions") or []),
-                    task=routing_window(task),
-                )
-            except ValueError:
-                state.pending_comparison = None
         state.reply_card = None
         return self._accept_task(task)
 
@@ -638,6 +619,7 @@ class ConversationMachine:
                     "requested input path, or describe another NetZoo goal."
                 )
             ]
+        state.pending_chain = chain_next(state.next_prompt, resolution, task)  # a preparation step offered next
         try:
             state.pending_continuation = build_workflow_continuation(
                 state.next_prompt, state.follow_up_context, resolution, task,
@@ -714,7 +696,7 @@ class ConversationMachine:
         task = state.pending_task
         execute_once = state.pending_execute_once
         workflow_continuation = state.pending_continuation
-        method_comparison = state.pending_comparison
+        chain = state.pending_chain
         confirmation = state.pending_confirmation  # repair phase 3: the input confirmation, beside the words
         state.clear_pending_turn()
 
@@ -746,7 +728,7 @@ class ConversationMachine:
                 "session_id": state.session_id,
                 "run_id": state.run_id,
                 "workflow_continuation": workflow_continuation.model_dump() if workflow_continuation else None,
-                "method_comparison": method_comparison.model_dump() if method_comparison else None,
+                "chain_next": chain.model_dump() if chain else None,  # stage 2: the chain step, as data
                 "input_confirmation": confirmation.model_dump() if confirmation else None,
                 # Harness repair P3: answered waits are settled; a third round of clarification is not asked.
                 "task_state": state.task_state.model_dump(mode="json") if state.task_state else None,
@@ -942,17 +924,17 @@ class ConversationMachine:
     def _card_task(self, result: dict, task: str) -> str:
         """The request a card should read: a picked option's marker carries no data.
 
-        After an option is picked the turn's task is a machine marker such as
-        ``CONFIRMED_OUTCOME_ACTION=run_condor``; what the user said about their
-        data is in the last request they wrote, which the card reads as well.
+        After an option is picked the turn's task is the continuation's own words
+        ("Continue with the X workflow."); what the user said about their data is
+        in the last request they wrote, which the card reads as well.
         """
-        if not task.startswith(("CONFIRMED_OUTCOME_ACTION=", "PREVIOUS_ACTION=")):
+        from ..cli.follow_up import CONTINUATION_OPENING
+
+        if not task.startswith(CONTINUATION_OPENING):
             return task
         for message in reversed(result.get("messages") or []):
             content = str(getattr(message, "content", ""))
-            if getattr(message, "type", "") == "human" and content and not content.startswith(
-                ("CONFIRMED_OUTCOME_ACTION=", "PREVIOUS_ACTION=")
-            ):
+            if getattr(message, "type", "") == "human" and content and not content.startswith(CONTINUATION_OPENING):
                 return content + "\n" + task
         return task
 

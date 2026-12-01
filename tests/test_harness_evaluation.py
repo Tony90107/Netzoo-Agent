@@ -12,8 +12,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
 from evaluate_harness import PROJECT_ROOT, evaluate  # noqa: E402
-from netzoo_agent_core.contracts import RequestedOutcome  # noqa: E402
-from netzoo_agent_core.routing.outcome_matching import match_requested_outcome  # noqa: E402
 
 
 def scenarios():
@@ -24,16 +22,6 @@ def test_documented_planner_corpus_passes_current_contracts():
     report = evaluate(scenarios())
 
     assert report["summary"]["passed"] == report["summary"]["scenarios"], report["results"]
-
-
-def test_unsupported_planner_fixture_matches_the_upstream_scientific_contract():
-    case = next(item for item in scenarios() if item["name"] == "unsupported_variant_calling")
-    result = match_requested_outcome(RequestedOutcome.model_validate(case["decision"]["requested_outcome"]))
-
-    assert result.status == case["decision"]["capability_match_status"] == "unsupported"
-    assert result.matched_actions == []
-    assert case["decision"]["action"] == "no_tool"
-    assert not case["decision"]["should_execute"]
 
 
 def test_unconfirmed_inputs_cannot_pass_by_status_alone(monkeypatch):

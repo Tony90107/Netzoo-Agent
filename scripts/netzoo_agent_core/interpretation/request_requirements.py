@@ -96,9 +96,6 @@ def with_routing(
     ]
     return requirements.model_copy(update={
         "goal": goal, "open_conditions": open_conditions,
-        "data_facts": decision.data_facts,
-        "applicability": [item.model_dump() for item in decision.applicability],
-        "data_plan": decision.data_plan.model_dump() if decision.data_plan is not None else None,
     })
 
 

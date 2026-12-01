@@ -31,19 +31,15 @@ from netzoo_agent_core.interpretation.request_parameters import (  # noqa: E402
 from netzoo_agent_core.cli.follow_up import build_workflow_continuation  # noqa: E402
 from netzoo_agent_core.contracts.interaction import ContextualReplyResolution, FollowUpContext  # noqa: E402
 from netzoo_agent_core.contracts.state import NextTurnPrompt  # noqa: E402
-from netzoo_agent_core.cli.clarification import _normalization_continuation  # noqa: E402
-from netzoo_agent_core.contracts import ClarificationInputError  # noqa: E402
 from netzoo_agent_core.contracts.normalization import NeedReading  # noqa: E402
+from decision_fixtures import normalization_decision  # noqa: E402
 from netzoo_agent_core.normalization_request import (  # noqa: E402
     decision_from_needs,
     method_choice_evidence,
     methods_for_needs,
-    needs_normalization_reading,
-    normalization_decision,
     verified_needs,
 )
 from netzoo_agent_core.routing.authorization import action_operation_kind  # noqa: E402
-from netzoo_agent_core.routing.capability import validate_task_text  # noqa: E402
 from workflow_registry import (  # noqa: E402
     ACTION_DEFINITIONS,
     LOCAL_WORKFLOW_ACTIONS,
@@ -253,11 +249,6 @@ class NormalizationRegistryTests(unittest.TestCase):
             self.assertTrue(present.ok, present.errors)
             self.assertEqual(present.metrics["expression_rows"], 2)
 
-    def test_request_must_name_normalization(self):
-        self.assertIsNotNone(validate_task_text("Run it on counts.tsv", "normalize_expression"))
-        self.assertIsNone(
-            validate_task_text("Normalize counts.tsv with SNAIL, groups file groups.tsv", "normalize_expression")
-        )
 
     def test_explicit_parameters_bind(self):
         parameters = extract_explicit_request_parameters(
@@ -325,13 +316,6 @@ class NormalizationRequestTests(unittest.TestCase):
             ("/data/counts.tsv", "/data/len.tsv", "/data/out/f.tsv"),
         )
 
-    def test_two_methods_are_not_read_as_one(self):
-        self.assertIsNone(normalization_decision("Normalize /data/counts.tsv with RLE and with TMM, output /data/out/x.tsv."))
-
-    def test_questions_negations_and_chains_are_left_to_routing(self):
-        for task in self.NOT_RUNS:
-            self.assertIsNone(normalization_decision(task), task)
-
     def test_normalize_then_workflow_records_the_workflow(self):
         decision = normalization_decision(
             "Normalize the counts in /data/counts.tsv with SNAIL, save to /data/out/snail.tsv, then run PANDA "
@@ -345,13 +329,6 @@ class NormalizationRequestTests(unittest.TestCase):
             "run_lioness_panda",
         )
         self.assertIsNone(normalization_decision("Normalize /data/counts.tsv with SNAIL.").then_action)
-
-    def test_unchainable_or_ambiguous_followers_are_left_to_routing(self):
-        for task in (
-            "Normalize /data/counts.tsv with SNAIL and then run BONOBO.",  # needs log-scale, centered values
-            "Normalize /data/counts.tsv with SNAIL, then run PANDA and PUMA.",
-        ):
-            self.assertIsNone(normalization_decision(task), task)
 
     def test_accepted_follow_on_reads_the_normalized_matrix(self):
         prompt = NextTurnPrompt(
@@ -428,29 +405,6 @@ class NeedBasedChoiceTests(unittest.TestCase):
     def test_named_method_needs_no_reading(self):
         decision = normalization_decision("Normalize /data/counts.tsv with TMM and save it to /data/out/t.tsv.")
         self.assertEqual((decision.normalization_method, decision.normalization_choice.source), ("tmm", "named"))
-
-    def test_which_unnamed_requests_are_read_for_needs(self):
-        self.assertTrue(needs_normalization_reading(self.TASK))
-        for task in (
-            "Should I correct /data/counts.tsv for sequencing depth?",
-            "Run PANDA on /data/counts.tsv with motif /data/m.tsv and ppi /data/p.tsv.",
-            "Make my data comparable across samples.",  # no matrix named
-        ):
-            self.assertFalse(needs_normalization_reading(task), task)
-
-    def test_the_chosen_method_comes_back_with_every_file(self):
-        task = ("Make /data/counts.tsv comparable across sequencing depths, save it to /data/out/n.tsv, "
-                "and then run PANDA on it.")
-        decision = decision_from_needs(task, [self.need("sequencing_depth", "comparable across sequencing depths")])
-        follow = _normalization_continuation(decision, {"normalization_method": "tmm"})
-        again = normalization_decision(follow)
-        self.assertEqual(again.normalization_method, "tmm")
-        self.assertEqual(again.normalization_choice.source, "answered")  # said as the user's choice, not as named
-        self.assertEqual((again.expression_file, again.output_file), ("/data/counts.tsv", "/data/out/n.tsv"))
-        self.assertEqual(again.then_action, "run_panda")
-        with self.assertRaises(ClarificationInputError):
-            _normalization_continuation(decision, {"normalization_method": "quantile"})  # not among the candidates
-
 
 @unittest.skipUnless(HAS_R_ENV, "the R environment exists only in the Docker runtime")
 class RNormalizationRunnerTests(unittest.TestCase):
@@ -651,34 +605,6 @@ class NormalizedOutputNameTests(unittest.TestCase):
                                                       "outputs")).name, "counts_int-snail.tsv")
 
 
-def test_a_named_method_normalization_is_routed_before_the_semantic_reading(monkeypatch):
-    """Live 2026-11-09 a2: the interpreter's output failed validation and the SNAIL request read as 'no workflow'."""
-    from types import SimpleNamespace
-    import netzoo_agent_core.graph.router_invocation as router
-
-    def fail(*args, **kwargs):
-        raise AssertionError("the semantic interpreter must not be asked")
-    monkeypatch.setattr(router, "_invoke_semantic_interpreter", fail)
-    monkeypatch.setattr(router, "_current_usage", lambda context, state: None)
-    state = {"method_comparison": None, "workflow_continuation": None}
-    task = ("Normalize tmp/t/counts.tsv with SNAIL, using the tissue groups in tmp/t/groups.tsv, "
-            "and save it to tmp/t/snail.tsv")
-    result = router._route_request(SimpleNamespace(), state, task)
-    decision = result.decision
-    assert decision.action == "normalize_expression" and result.reason_code == "snail_normalization"
-    assert (decision.normalization_method, decision.expression_file, decision.groups_file, decision.output_file) == (
-        "snail", "tmp/t/counts.tsv", "tmp/t/groups.tsv", "tmp/t/snail.tsv")
-
-
-def test_unnamed_or_descriptive_mentions_are_not_routed_early():
-    from netzoo_agent_core.normalization_request import named_normalization_decision
-    for task in ("Please normalize my RNA-seq counts in /data/counts.tsv and write them to /data/out/n.tsv.",
-                 "Run PANDA on my SNAIL-normalized counts /data/n.tsv.",
-                 "What is TMM normalization?",
-                 "Normalize /data/counts.tsv with RLE and with TMM, output /data/out/x.tsv."):
-        assert named_normalization_decision(task) is None, task
-
-
 def test_a_question_about_doing_a_named_normalization_gets_its_plan():
     """Live 2026-11-12: 4 of 6 smooth-quantile questions got the list of network results, never naming SNAIL."""
     from netzoo_agent_core.normalization_request import SMOOTH_QUANTILE_NOTE
@@ -695,10 +621,4 @@ def test_a_question_about_doing_a_named_normalization_gets_its_plan():
     chained = normalization_decision("Apply smooth quantile normalization to /data/x.tsv, then run PANDA")
     assert chained.then_action == "run_panda"
 
-
-def test_a_question_about_the_method_itself_is_not_a_plan():
-    for task in ("What is SNAIL?", "What is smooth quantile normalization?", "What does qsmooth mean?",
-                 "How does SNAIL differ from quantile normalization?", "Why use smooth quantile normalization?",
-                 "Is TMM better than RLE?", "Compare SNAIL and TMM normalization"):
-        assert normalization_decision(task) is None, task
 

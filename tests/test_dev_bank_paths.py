@@ -11,8 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from netzoo_agent_core.execution_sponge import sponge_input_errors  # noqa: E402
 from netzoo_agent_core.method_names import bare_lioness  # noqa: E402
-from netzoo_agent_core.prior_request import prior_decision, requested_tf_names  # noqa: E402
-from netzoo_agent_core.routing.named_labels import solely_named_run_action  # noqa: E402
+from netzoo_agent_core.prior_request import requested_tf_names  # noqa: E402
+from decision_fixtures import prior_decision  # noqa: E402
 
 D010 = ("Human AML cohort, 25 bulk bone-marrow samples, expression matrix ready but no prior files at all. Build the "
         "motif and PPI priors with SPONGE for RUNX1, CEBPA, GATA2, SPI1 and MYB on hg38, then run LIONESS on the "
@@ -40,11 +40,6 @@ def test_build_the_priors_then_run_lioness_chains_to_lioness_panda_with_the_tf_l
     assert decision.action == "build_priors" and decision.then_action == "run_lioness_panda"
     assert decision.sponge_tf_names == ["RUNX1", "CEBPA", "GATA2", "SPI1", "MYB"] and decision.genome_assembly == "hg38"
     assert sponge_input_errors(decision) == []
-
-
-def test_run_lioness_named_alone_is_a_named_lioness_panda_run():
-    assert solely_named_run_action(D015) == "run_lioness_panda"
-    assert solely_named_run_action("Please run LIONESS with our motif prior, PPI and miRNA list.") is None
 
 
 def test_an_offline_request_stops_sponge_with_the_contract_reason():
@@ -85,22 +80,6 @@ D011 = ("I downloaded one published PANDA network for human liver, a single TF-b
         "heterogeneous regulation.")
 
 
-def test_porcupine_on_an_aggregate_network_without_expression_is_declined_with_both_quotes():
-    from netzoo_agent_core.contracts.core_decision import CoreDecision
-    from netzoo_agent_core.interpretation.stated_inputs import porcupine_on_aggregate_core
-
-    do = CoreDecision(kind="DO", basis="results_given", workflows=["PORCUPINE"])
-    after, action = porcupine_on_aggregate_core(do, D011)
-    assert (after.kind, action) == ("DECLINE", "declined")
-    line = after.declined[0].line
-    assert "a single TF-by-gene weight table for the tissue as a whole" in line
-    assert "I don't have the underlying expression data" in line and "are not valid inputs" in line
-    lioness = D011.replace("I don't have the underlying expression data.", "I also have the expression data.")
-    assert porcupine_on_aggregate_core(do, lioness)[0] is do  # expression stated: LIONESS -> PORCUPINE stays offered
-    per_sample = D011.replace("one published PANDA network", "our LIONESS sample-specific networks")
-    assert porcupine_on_aggregate_core(do, per_sample)[0] is do
-
-
 def test_a_planning_question_in_porcupines_own_words_gets_the_chain():
     from netzoo_agent_core.interpretation.prep_concepts import prep_concept_reply
 
@@ -123,20 +102,3 @@ def test_a_question_about_priors_the_user_lacks_is_answered_with_sponge_and_asks
     assert prep_concept_reply("We want TF-to-gene networks for our cohort.") is None
 
 
-def test_single_cell_and_heterogeneity_links_go_to_scorpion_and_porcupine():
-    sys.path.insert(0, str(Path(__file__).parent))
-    from test_jev_forms import _proposal
-    from netzoo_agent_core.interpretation.capability_check import build_capability_check
-
-    task = ("Single-nucleus RNA-seq from 14 donors as a 10x directory. Build one regulatory network per donor and then "
-            "tell me which pathways differ in their regulation across the donors.")
-    per_donor, _ = build_capability_check(task, _proposal("Build one regulatory network per donor",
-                                                          ("lioness_panda.per_sample_networks",),
-                                                          data_unit="single_cells", scale="per_sample"))
-    assert per_donor.results()[0].delivered_by == ["scorpion.per_group_networks"]
-    pathways, _ = build_capability_check(task, _proposal(
-        "tell me which pathways differ in their regulation across the donors", ("condor.enrichment",), scale="per_group"))
-    assert pathways.results()[0].delivered_by == ["porcupine.heterogeneous_pathways"]
-    bulk, _ = build_capability_check("Build one network per patient.", _proposal(
-        "Build one network per patient.", ("lioness_panda.per_sample_networks",), scale="per_sample"))
-    assert bulk.results()[0].delivered_by == ["lioness_panda.per_sample_networks"]

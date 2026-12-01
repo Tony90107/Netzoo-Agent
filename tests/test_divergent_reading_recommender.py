@@ -16,16 +16,8 @@ from types import SimpleNamespace
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from netzoo_agent_core.contracts import LLMUsage, TaskDecision  # noqa: E402
+from netzoo_agent_core.contracts import TaskDecision  # noqa: E402
 from netzoo_agent_core.contracts.outcomes import OutcomeHypothesis, RequestedOutcome  # noqa: E402
-from netzoo_agent_core.graph.condition_recommender import (  # noqa: E402
-    condition_options,
-    invoke_condition_recommender,
-    is_divergent_reading_tie,
-    is_method_tie,
-)
-from netzoo_agent_core.interpretation.concept_answers import render_outcome_clarification  # noqa: E402
-from netzoo_agent_core.policy import ProjectPolicyLoader  # noqa: E402
 from netzoo_agent_core.pricing import PriceCatalog  # noqa: E402
 from netzoo_agent_core.trace_store import LocalTraceStore  # noqa: E402
 from netzoo_agent_core.tracing import TraceRecorder  # noqa: E402
@@ -75,50 +67,3 @@ def _context(tmp_path, parsed):
     return context, {"run_id": str(run_id)}, calls
 
 
-def test_the_quantity_axis_separates_wiring_from_activity():
-    offered = {option.condition: option.actions for option in condition_options(["run_lioness_panda", "run_giraffe"])}
-
-    assert offered["per_sample_quantity:wiring"] == ("run_lioness_panda",)
-    assert offered["per_sample_quantity:activity"] == ("run_giraffe",)
-    three = {option.condition: option.actions
-             for option in condition_options(["run_lioness_panda", "run_lioness_puma", "run_giraffe"])}
-    assert three["per_sample_quantity:wiring"] == ("run_lioness_panda", "run_lioness_puma")
-
-
-def test_existing_method_ties_are_offered_nothing_new():
-    for tie in (["run_panda", "run_otter", "run_giraffe"], ["run_lioness_panda", "run_lioness_puma"],
-                ["run_bonobo", "run_lioness_coexpression"]):
-        assert not any(option.axis == "per_sample_quantity" for option in condition_options(tie)), tie
-
-
-def test_divergent_readings_are_recognised_and_are_not_a_method_tie():
-    assert is_divergent_reading_tie(_divergent())
-    assert not is_method_tie(_divergent())
-
-
-def test_a_quoted_wiring_fact_recommends_lioness_panda_and_changes_no_authority(tmp_path):
-    parsed = {"claims": [{"condition": "per_sample_quantity:wiring",
-                          "text_span": "each patient's regulatory wiring is different"}]}
-    context, state, calls = _context(tmp_path, parsed)
-    decision = _divergent()
-
-    updated, _, _ = invoke_condition_recommender(context, state, CASE_4, decision, LLMUsage(), [])
-
-    assert calls == ["MethodComparisonReview"]
-    assert updated.advisory_recommendation.action == "run_lioness_panda"
-    assert updated.clarification_question.startswith("Should I use LIONESS-PANDA")
-    for field in AUTHORITY:
-        assert getattr(updated, field) == getattr(decision, field), field
-    answer = render_outcome_clarification(updated, ProjectPolicyLoader(ROOT).load(), task=CASE_4)
-    assert "each patient's regulatory wiring is different" in answer
-    assert "**GIRAFFE** — preferred when:" in answer
-
-
-def test_no_stated_fact_keeps_the_readings_own_question(tmp_path):
-    context, state, _ = _context(tmp_path, {"claims": []})
-    decision = _divergent()
-
-    updated, _, _ = invoke_condition_recommender(context, state, CASE_4, decision, LLMUsage(), [])
-
-    assert updated.advisory_recommendation is None
-    assert updated.clarification_question == READING_QUESTION

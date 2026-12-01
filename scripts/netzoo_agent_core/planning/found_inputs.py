@@ -55,6 +55,12 @@ def named_in_folder(path, folder, task: str) -> bool:
             and re.search(rf"(?<![\w./-]){name}(?![\w-])", task or "") is not None)
 
 
+def confirmation_carried(context) -> dict[str, str]:
+    """Repair 4.2: files the agent found that a missing-input answer leaves to be confirmed, with their values."""
+    confirmation = getattr(context, "confirmation", None)
+    return dict(confirmation.carried) if confirmation is not None else {}
+
+
 def confirmation_inputs(context) -> tuple[dict[str, str], dict[str, str], set[str], set[str]]:
     """Repair phase 3: (approved inputs, corrected inputs, selected fields, defaulted fields) from the turn's
     InputConfirmation; all empty on any other turn."""

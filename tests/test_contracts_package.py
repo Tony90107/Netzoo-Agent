@@ -25,7 +25,6 @@ HISTORICAL_EXPORTS = [
     "_TRANSIENT_TRACE_UPDATED_AT",
     "TRANSIENT_TRACE_MIN_SECONDS",
     "USER_VISIBLE_OUTPUT_LANGUAGE",
-    "LIONESS_MODE_QUESTION",
     "PROJECT_ROOT",
     "SESSION_ROOT",
     "TOOL_LOG_ROOT",
@@ -68,7 +67,6 @@ HISTORICAL_EXPORTS = [
     "OutcomeHypothesis",
     "SemanticDiscriminator",
     "EvidenceDimension",
-    "CapabilityMatch",
     "CapabilityMatchStatus",
     "WorkflowStep",
     "WorkflowPlan",
@@ -76,8 +74,6 @@ HISTORICAL_EXPORTS = [
     "PlanRubricItem",
     "PlanEvaluationResult",
     "NextTurnPrompt",
-    "CLI_FOLLOW_UP_STARTERS",
-    "strip_cli_owned_follow_up_question",
     "ArtifactValidationResult",
     "ToolExecutionResult",
     "AgentsPolicyHeader",
@@ -225,20 +221,19 @@ SCHEMA_DIGESTS = {
     # verified need quotes and the candidate methods); omitted from dumps while unset.
     # Same day: PORCUPINE min/max_pathway_size are at least 4 (irlba's 3-component PCA needs 4 edges).
     # 2026-11-20 (lean decider): code-owned core.kind gains EXPLAIN and run_verdict.verdict gains contract_rules,
-    # both written only by graph/lean_call.py (NETZOO_LEAN_DECIDER=on); every existing decision loads unchanged.
+    # both written only by graph/lean_call.py (the lean decider); every existing decision loads unchanged.
     # 2026-11-28 (request chain): optional code-owned later_actions, chain_settings and chain_step (the steps a request
     # carries after then_action, their settings, this step's place), omitted from dumps while unset. Second round: a
     # chain step may also be a preparation step (build_priors, normalize_expression: SNAIL -> SPONGE -> LIONESS-PANDA).
     # 2026-11-30 (PCA, t-SNE, UMAP on any table): optional code-owned table_file, reduction_method, observations,
     # n_components, perplexity and n_neighbors for reduce_dimensions; a chain step may be reduce_dimensions. All omitted
     # from dumps while unset, so every existing decision loads and dumps unchanged.
-    "TaskDecision": "12ab59c699307ce5611915f068166571d36ffc671510293dfb641e2333e7750d",
+    "TaskDecision": "f2b0981ec76c953930b5ecd37bbea76168635098a2d583f06056ea963793f2ed",  # stage 2 (2026-11-30): older-path fields removed
     # 2026-11-30: the action names gain reduce_dimensions (PCA, t-SNE, UMAP).
     "RouterDecision": "7172d96953fbe9b6f2343d9e93fa5d7a78c5e077f7f8eb74b56be5554c1e7973",
     "RequestedOutcome": "9be3f9457d9e5346db5ab185b4afe128039ca973e9e54dfb31b2748a5e7f567e",
     "OutcomeEvidence": "0b014a1f66f97681cbd4359aa7c00a9e8ed1edaf762b53a9bb70fe40c4662e6f",
     "OutcomeHypothesis": "67a1a3d39863756ea1ef20d3534a86cc82b4d78dd12acd3ad1268c44c14a1bbc",
-    "CapabilityMatch": "a34b0f5db554a5cd188b8f5aed543de119be4e0b2ce226cd2507943cd0a61049",
     # 2026-11-05: WorkflowPlan.raw_counts (raw-count note before a workflow reads the matrix).
     "WorkflowPlan": "8f4d999af958c4742d05eb1ae4cf7450fdeef366ad6b0336caaa02b4344eec95",
     "InputEvidence": "a02eac4efb7237a0a54188b6648f36300a35b555574554a2fccd0450bd804cda",
@@ -272,7 +267,6 @@ def test_models_have_one_owner_and_preserve_identity():
             "OutcomeHypothesis",
             "SemanticDiscriminator",
             "EvidenceDimension",
-            "CapabilityMatch",
             "CapabilityMatchStatus",
         ),
         "planning": (

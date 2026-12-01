@@ -10,7 +10,6 @@ from workflow_registry import get_controls
 from ..contracts import PROSE_PATH_TERMINATORS
 from ..settings import INPUT_ROLE_FIELDS, OUTPUT_ROLE_FIELDS, PARAMETER_FIELDS
 from .extraction import _task_path
-from .input_bindings import request_input_bindings
 
 __all__: list[str] = []
 
@@ -107,21 +106,6 @@ def _place_output_by_shape(parameters: dict[str, object]) -> None:
     if directory is not None and _looks_like_file(directory):
         parameters.pop("output_dir")
         parameters.setdefault("output_file", directory)
-
-
-def extract_recognized_input_files(task: str) -> dict[str, str]:
-    """Return input files the request names without naming their role.
-
-    The echo exists to show the user what survived a routing failure. Listing
-    only role-labelled paths meant a request that simply listed its files
-    reported nothing at all, under a sentence promising those inputs would be
-    carried forward.
-    """
-    selected = request_input_bindings(task)
-    return {
-        field: value for field, value in selected.values.items()
-        if field not in selected.explicit_fields
-    }
 
 
 def extract_explicit_request_parameters(task: str) -> dict[str, object]:
@@ -266,46 +250,3 @@ def extract_explicit_workflow_controls(task: str, action: str) -> dict[str, obje
     return parameters
 
 
-def has_explicit_request_parameters(task: str) -> bool:
-    return bool(extract_explicit_request_parameters(task))
-
-
-def render_request_parameters(parameters: dict[str, object]) -> str:
-    """Render a compact, stable parameter echo for guidance and fallback text."""
-    labels = {
-        "sample_names": "Sample IDs (`sample_names`)",
-    }
-    lines = []
-    for field_name, value in parameters.items():
-        label = labels.get(field_name, f"`{field_name}`")
-        if isinstance(value, list):
-            rendered = ", ".join(str(item) for item in value)
-        elif isinstance(value, bool):
-            rendered = str(value).lower()
-        else:
-            rendered = str(value)
-        lines.append(f"- {label}: {rendered}")
-    return "Captured request parameters:\n\n" + "\n".join(lines)
-
-
-def render_explicit_request_parameters(task: str) -> str | None:
-    parameters = extract_explicit_request_parameters(task)
-    recognized = {
-        field_name: value
-        for field_name, value in extract_recognized_input_files(task).items()
-        if field_name not in parameters
-    }
-    if not parameters and not recognized:
-        return None
-    sections = []
-    if parameters:
-        sections.append(render_request_parameters(parameters))
-    if recognized:
-        lines = "\n".join(
-            f"- `{field_name}`: {value}" for field_name, value in recognized.items()
-        )
-        sections.append(
-            "Input files recognized by filename (role not stated in the "
-            f"request, so it is still to be confirmed):\n\n{lines}"
-        )
-    return "\n\n".join(sections)

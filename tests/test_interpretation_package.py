@@ -22,14 +22,9 @@ PUBLIC_EXPORTS = [
     "_choose_unambiguous_candidate",
     "_task_path",
     "_mentions_unspecified_data_directory",
-    "_needs_lioness_mode_choice",
-    "is_versioned_documentation_request",
     "documentation_library_for_task",
     "extract_preference_proposals",
     "hydrate_router_decision",
-    "_lioness_mode_plan",
-    "repair_router_decision",
-    "deterministic_router_fallback",
     "_is_fatal_exception",
     "_best_named_file",
     "discover_demo_bundle",
@@ -41,14 +36,9 @@ PUBLIC_SIGNATURES = {
     "_choose_unambiguous_candidate": "(candidates: 'list[str]', keywords: 'tuple[str, ...]', nearby: 'Path') -> 'tuple[str | None, str]'",
     "_task_path": "(task: 'str', field_name: 'str') -> 'str | None'",
     "_mentions_unspecified_data_directory": "(task: 'str') -> 'bool'",
-    "_needs_lioness_mode_choice": "(task: 'str') -> 'bool'",
-    "is_versioned_documentation_request": "(task: 'str') -> 'bool'",
     "documentation_library_for_task": "(task: 'str') -> 'str | None'",
     "extract_preference_proposals": "(task: 'str') -> 'list[PreferenceProposal]'",
     "hydrate_router_decision": "(raw_decision: 'RouterDecision | TaskDecision | dict', task: 'str') -> 'TaskDecision'",
-    "_lioness_mode_plan": "(decision: 'TaskDecision', task: 'str', *, memory_notes: 'list[str]', policy_hash: 'str | None') -> 'WorkflowPlan'",
-    "repair_router_decision": "(raw_decision: 'TaskDecision', task: 'str') -> 'TaskDecision'",
-    "deterministic_router_fallback": "(task: 'str', error: 'BaseException | None' = None) -> 'TaskDecision'",
     "_is_fatal_exception": "(error: 'BaseException') -> 'bool'",
     "_best_named_file": "(directory: 'Path', keywords: 'tuple[str, ...]') -> 'Path | None'",
     "discover_demo_bundle": "(action: 'str') -> 'tuple[dict[str, str], str] | None'",
@@ -102,36 +92,11 @@ def test_legacy_hydration_patch_reaches_child():
         legacy_agent.hydrate_router_decision = original
 
 
-def test_repair_and_provider_fallback_modules_are_internal():
-    repair = importlib.import_module("netzoo_agent_core.interpretation.repair")
+def test_provider_fallback_module_is_internal():
     fallback = importlib.import_module(
         "netzoo_agent_core.interpretation.provider_fallback"
     )
-    assert repair.__all__ == []
     assert fallback.__all__ == []
-
-
-@pytest.mark.parametrize(
-    ("module_name", "symbol"),
-    [
-        ("repair", "repair_router_decision"),
-        ("provider_fallback", "deterministic_router_fallback"),
-    ],
-)
-def test_legacy_decision_patch_reaches_owner(module_name, symbol):
-    owner = importlib.import_module(
-        f"netzoo_agent_core.interpretation.{module_name}"
-    )
-    original = getattr(legacy_agent, symbol)
-
-    def replacement(*args, **kwargs):
-        raise AssertionError("decision patch sentinel")
-
-    try:
-        setattr(legacy_agent, symbol, replacement)
-        assert getattr(owner, symbol) is replacement
-    finally:
-        setattr(legacy_agent, symbol, original)
 
 
 def test_discovery_module_is_internal_and_patchable():
@@ -155,7 +120,6 @@ def test_interpretation_children_are_responsibility_sized():
         "extraction": 285,
         "hydration": 140,
         "provider_fallback": 230,
-        "repair": 340,
     }
     for module_name, maximum in maximum_lines.items():
         module = importlib.import_module(
@@ -182,17 +146,11 @@ def test_interpretation_package_uses_final_responsibility_owners():
             "INPUT_LABELS",
             "_task_path",
             "_mentions_unspecified_data_directory",
-            "_needs_lioness_mode_choice",
-            "is_versioned_documentation_request",
             "documentation_library_for_task",
             "extract_preference_proposals",
         ),
         "hydration": ("hydrate_router_decision",),
-        "provider_fallback": (
-            "deterministic_router_fallback",
-            "_is_fatal_exception",
-        ),
-        "repair": ("_lioness_mode_plan", "repair_router_decision"),
+        "provider_fallback": ("_is_fatal_exception",),
     }
     for module_name, names in owners.items():
         owner = importlib.import_module(
@@ -208,7 +166,6 @@ def test_interpretation_child_dependencies_are_acyclic_and_scoped():
         "extraction",
         "hydration",
         "provider_fallback",
-        "repair",
     }
     dependencies = {}
     for child_name in child_names:
@@ -228,7 +185,6 @@ def test_interpretation_child_dependencies_are_acyclic_and_scoped():
         "extraction": set(),
         "hydration": {"extraction"},
         "provider_fallback": set(),
-        "repair": {"extraction"},
     }
 
 
@@ -239,6 +195,5 @@ def test_interpretation_package_does_not_leak_new_helpers():
         "extraction",
         "hydration",
         "provider_fallback",
-        "repair",
     ):
         assert name not in interpretation.__all__

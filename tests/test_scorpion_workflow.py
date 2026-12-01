@@ -14,14 +14,10 @@ ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import scorpion_io  # noqa: E402
-from netzoo_agent_core.capability_sheet import sheet_entries, takes_unit  # noqa: E402
 from netzoo_agent_core.contracts.outcomes import OutcomeHypothesis, RequestedOutcome  # noqa: E402
 from netzoo_agent_core.data.scorpion import inspect_scorpion_inputs_impl  # noqa: E402
 from netzoo_agent_core.policy import ProjectPolicyLoader  # noqa: E402
-from netzoo_agent_core.routing.data_unit import (  # noqa: E402
-    BULK_EXPRESSION_ACTIONS, excluded_actions, scoped_capabilities, single_cell_request,
-)
-from netzoo_agent_core.routing.outcome_matching import match_semantic_request  # noqa: E402
+from netzoo_agent_core.routing.data_unit import single_cell_request  # noqa: E402
 from workflow_registry import ACTION_DEFINITIONS, ALL_OUTPUT_CAPABILITIES, OUTPUT_CAPABILITIES  # noqa: E402
 
 TOY = ROOT / "data" / "scorpion-toy"
@@ -127,31 +123,6 @@ def test_the_data_unit_is_read_from_the_requests_own_words(task, single):
     assert single_cell_request(task) is single
 
 
-def test_single_cells_are_matched_to_scorpion_and_bulk_samples_never_are():
-    cells = "Infer TF-gene regulatory networks from our single-cell RNA-seq data."
-    match = match_semantic_request(cells, _network_reading(), request_mode="guidance")
-    assert set(match.matched_actions + match.hypothesis_actions) == {"run_scorpion"}
-    bulk = "Infer TF-gene regulatory networks from our bulk RNA-seq data."
-    match = match_semantic_request(bulk, _network_reading(), request_mode="guidance")
-    assert "run_scorpion" not in match.matched_actions + match.hypothesis_actions
-    assert set(scoped_capabilities(cells, OUTPUT_CAPABILITIES)).isdisjoint(BULK_EXPRESSION_ACTIONS)
-    assert excluded_actions(bulk) == {"run_scorpion"}
-
-
-def test_a_bulk_workflow_named_for_single_cells_is_not_selected_by_its_name():
-    task = "Run PANDA on my scRNA-seq counts."
-    match = match_semantic_request(task, _network_reading(), request_mode="execute")
-    assert "run_panda" not in match.matched_actions
-
-
-def test_the_sheet_credits_single_cells_only_to_scorpion():
-    known = sheet_entries()
-    assert takes_unit(known["scorpion.per_group_networks"], "single_cells")
-    assert not takes_unit(known["scorpion.per_group_networks"], "not_stated")
-    assert not takes_unit(known["panda.tf_gene_network"], "single_cells")
-    assert takes_unit(known["porcupine.heterogeneous_pathways"], "single_cells")  # it reads SCORPION's networks
-
-
 @pytest.mark.parametrize("task,per_cell", [
     ("a TF-gene network for each of our 3,000 single cells", True),
     ("one network per cell", True),
@@ -175,16 +146,6 @@ def test_list_and_mixed_case_controls_are_read_from_the_request():
         "assoc_method": "pcNet", "paired": True, "gamma_value": 5.0}
     assert extract_explicit_workflow_controls('group_by=["cell_type"]', "run_scorpion") == {"group_by": ["cell_type"]}
     assert extract_explicit_workflow_controls("tf_names=SOX2,MYC", "build_priors") == {}
-
-
-def test_control_assignments_are_not_words_to_read_again():
-    from netzoo_agent_core.interpretation.reread import _covered
-
-    task = "Run SCORPION on my counts group_by=donor,region compare_by=region group1=T group2=N then upload it."
-    check = type("Check", (), {"requirements": [type("R", (), {"quote": "Run SCORPION on my counts"})()]})()
-    covered = _covered(task, check)
-    unread = "".join(char if not flag else "_" for char, flag in zip(task, covered))
-    assert "group_by" not in unread and "group2" not in unread and "then upload it" in unread
 
 
 def test_a_directory_input_stops_before_the_next_words():

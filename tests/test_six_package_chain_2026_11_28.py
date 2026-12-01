@@ -188,15 +188,18 @@ def test_snail_then_sponge_then_lioness_keeps_the_matrix_waiting_while_sponge_ru
     assert "as its expression matrix" not in first.question  # SPONGE reads no matrix
     assert first.carried_parameters == {"chain_step": 2, "then_action": "run_lioness_panda",
                                         "chain_settings": {"LIONESS-PANDA.expression_file": normalized}}
-    # "continue": SPONGE is planned by the lean call from typed text, not as a workflow continuation.
+    # "continue": SPONGE is planned by the lean call from typed state (ChainNext, stage 2), not as a workflow
+    # continuation.
     plan = WorkflowPlan(workflow="NORMALIZE-EXPRESSION", objective="o", status="ready", decision=snail.model_dump())
     context = build_follow_up_context({"plan": plan.model_dump()}, first, "Normalize, build priors, LIONESS.")
     assert context.continuation_action is None
     resolution = ContextualReplyResolution(kind="accept_workflow", reason="continue")
     task = resolve_next_turn_input(first, resolution, "continue")
-    assert task.startswith("CHAIN_NEXT. NEXT_ACTION=build_priors.")
+    assert task.startswith("Continue with the SPONGE-PRIORS step of the request.") and "CHAIN_NEXT" not in task
     assert build_workflow_continuation(first, context, resolution, task) is None
-    sponge = _lean_run(task, [])
+    from netzoo_agent_core.cli.follow_up import chain_next
+
+    sponge = _lean_run(task, [], chain_next(first, resolution, task))
     assert sponge.action == "build_priors" and sponge.then_action == "run_lioness_panda" and sponge.chain_step == 2
     assert sponge.chain_settings == {"LIONESS-PANDA.expression_file": normalized}
     priors = tmp_path / "priors"
@@ -239,7 +242,7 @@ def test_an_input_waiting_for_a_step_is_only_handed_to_that_step():
 sys.path.insert(0, str(ROOT / "tests"))
 
 
-def _lean_run(task, steps):
+def _lean_run(task, steps, chain=None):
     from types import SimpleNamespace
 
     from langchain_core.messages import HumanMessage
@@ -251,7 +254,9 @@ def _lean_run(task, steps):
            "sample_count": None, "sample_count_quote": "", "reply": "ok"}
     context = SimpleNamespace(recorder=Recorder(), router_model_name="openai/gpt-4o-mini", router_max_tokens=1200,
                               lean_client=FakeClient(raw))
-    result = classify_lean(context, {"messages": [HumanMessage(content=task)], "run_id": "r"}, task)
+    state = {"messages": [HumanMessage(content=task)], "run_id": "r",
+             **({"chain_next": chain.model_dump()} if chain is not None else {})}
+    result = classify_lean(context, state, task)
     return agent.TaskDecision.model_validate(result["decision"])
 
 
@@ -378,9 +383,12 @@ def test_a_later_preparation_steps_options_from_the_request_survive_until_it_is_
     assert snail.chain_settings.get("SPONGE-PRIORS.sponge_tf_names") == "TP53,MYC"
     snail = snail.model_copy(update={"output_file": str(tmp_path / "n.tsv")})
     prompt = _completed(snail, "NORMALIZE-EXPRESSION")
-    task = resolve_next_turn_input(prompt, ContextualReplyResolution(kind="accept_workflow", reason="c"), "continue")
+    from netzoo_agent_core.cli.follow_up import chain_next
+
+    accept = ContextualReplyResolution(kind="accept_workflow", reason="c")
+    task = resolve_next_turn_input(prompt, accept, "continue")
     assert "SPONGE-PRIORS.sponge_tf_names=TP53,MYC;" in task
-    sponge = _lean_run(task, [])  # the request's words are gone; the carried option is applied
+    sponge = _lean_run(task, [], chain_next(prompt, accept, task))  # the request's words are gone; the option stays
     assert sponge.action == "build_priors" and sponge.sponge_tf_names == ["TP53", "MYC"]
     notes = " ".join(sponge.core.evidence["lean"]["notes"])  # live 2026-11-29: "TFs TP53, MYC, SPONGE-PRIORS"
     assert "TFs TP53, MYC (from your request)" in notes and "SPONGE-PRIORS (from" not in notes
@@ -478,7 +486,7 @@ def test_a_file_the_text_labels_for_another_input_is_never_this_steps_input():
 def test_a_text_setting_is_read_only_from_the_typed_form():
     from netzoo_agent_core.lean.stated_settings import read
 
-    assert read("SCORPION.group_by=donor,region; CHAIN_STEP=1;", ["SCORPION"]) == [
+    assert read("SCORPION.group_by=donor,region;", ["SCORPION"]) == [
         {"setting": "SCORPION.group_by", "value": "donor,region", "quote": "SCORPION.group_by=donor,region;"}]
     assert read("Build one network per donor with group_by donor please", ["SCORPION"]) == []
 
@@ -506,7 +514,6 @@ def test_snail_reads_a_bare_file_name_in_the_folder_the_request_names(tmp_path):
     absent = build_normalization_decision(f"Raw counts are in {folder} (other.tsv). Normalize them with SNAIL.",
                                           "snail", NormalizationChoice(source="named"))
     assert absent.expression_file == "other.tsv"  # not there: left as written, never invented
-
 
 
 def test_the_then_line_names_what_the_next_step_takes_from_this_one():

@@ -17,40 +17,21 @@ import time
 
 from pydantic import BaseModel
 
-from ..prior_request import prior_decision
 from ..contracts import AgentState, HumanMessage, LLMUsage, SystemMessage
 from ..contracts.normalization import NeedReading, NormalizationNeedProposal
 from ..interpretation.provider_fallback import _is_fatal_exception
 from ..interpretation.semantic_repair import semantic_payload
-from ..interpretation.semantic_goal import outcome_routing_state
 from ..llm import append_llm_usage
 from ..normalization_request import (
-    decision_from_needs,
-    named_normalization_decision,
-    needs_normalization_reading,
-    normalization_decision,
     verified_needs,
 )
 from ..settings import ROUTER_CONTEXT_MAX_CHARS
-from ..string_download import continued_string_download_decision
-from .capability_check_call import with_reading_allowance
+from .reading_allowance import with_reading_allowance
 from .context import _GraphContext, preflight_budget, record_event
-from .invocation_types import RouterInvocation
 from .structured_calls import _serialized_structured_input, _validation_issue_types
 
-__all__ = ["early_preparation", "invoke_need_reader", "normalization_route"]
+__all__ = [ "invoke_need_reader",]
 
-
-def early_preparation(user_task: str):
-    """(decision, reason code) for a preparation step read from the request's words before the semantic interpreter:
-    a STRING download continuation, SPONGE priors, or a normalization whose method is named. None otherwise."""
-    if decision := continued_string_download_decision(user_task):
-        return decision, "string_download_continuation"
-    if decision := prior_decision(user_task):
-        return decision, "sponge_priors"
-    if decision := named_normalization_decision(user_task):
-        return decision, "snail_normalization"
-    return None
 
 NEED_READER_SYSTEM = """You read one request to a gene-regulatory-network toolkit.
 Say whether it asks, now, to normalize (rescale, make comparable) the values of an expression or count matrix,
@@ -115,41 +96,3 @@ def invoke_need_reader(
     return result, usage, budget_warnings
 
 
-def normalization_route(
-    context: _GraphContext, state: AgentState, user_task: str, interpretation, usage: LLMUsage,
-    budget_warnings: list[str], *, after_match: bool = False,
-) -> RouterInvocation | None:
-    """A preparation step for this request -- SPONGE priors or a normalization -- or None to leave it to routing."""
-    if not after_match and (priors := prior_decision(user_task, interpretation)) is not None:
-        record_event(context, state, "routing.sponge_priors_selected", "classify", {
-            "tf_names": priors.sponge_tf_names, "then_action": priors.then_action})
-        return RouterInvocation(
-            decision=priors, usage=usage, budget_warnings=budget_warnings, reason_code="sponge_priors",
-            routing_state=outcome_routing_state(priors, interpretation.semantic_goal, interpretation.request_mode))
-    if not after_match:
-        decision = normalization_decision(user_task, interpretation)
-        if decision is None:
-            return None
-        if decision.normalization_choice.source == "default":  # "normalize" with no method: read its needs
-            read, usage, budget_warnings = invoke_need_reader(context, state, user_task, usage, budget_warnings)
-            if read is not None:
-                decision = decision_from_needs(user_task, read[1])
-        reason_code = "snail_normalization"
-    else:
-        if not needs_normalization_reading(user_task, interpretation):
-            return None
-        read, usage, budget_warnings = invoke_need_reader(context, state, user_task, usage, budget_warnings)
-        if read is None or not read[0] or not read[1]:  # only a stated need makes an unnamed request a normalization
-            return None
-        decision = decision_from_needs(user_task, read[1])
-        reason_code = "normalization_from_needs"
-    record_event(context, state, "routing.normalization_selected", "classify", {
-        "method": decision.normalization_method,
-        "choice": decision.normalization_choice.model_dump() if decision.normalization_choice else None,
-        "reason_code": reason_code,
-    })
-    return RouterInvocation(
-        decision=decision,
-        routing_state=outcome_routing_state(decision, interpretation.semantic_goal, interpretation.request_mode),
-        usage=usage, budget_warnings=budget_warnings, reason_code=reason_code,
-    )
