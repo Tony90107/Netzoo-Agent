@@ -31,7 +31,6 @@ from confirmation_helpers import confirmation_turn  # noqa: E402
 from netzoo_agent_core.cli.follow_up import build_next_turn_prompt, build_workflow_continuation  # noqa: E402
 from netzoo_agent_core.contracts import InputEvidence, TaskDecision, WorkflowPlan  # noqa: E402
 from netzoo_agent_core.contracts.interaction import ContextualReplyResolution, FollowUpContext  # noqa: E402
-from netzoo_agent_core.contracts.state import NextTurnPrompt  # noqa: E402
 from netzoo_agent_core.engine.choices import execution_continuation  # noqa: E402
 from netzoo_agent_core.lean.stated_settings import merged, read  # noqa: E402
 

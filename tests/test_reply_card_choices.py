@@ -1,8 +1,8 @@
 """Picking an option of a reply card resolves without the reply classifier.
 
 A card's options come from the previous turn's own decision, so each one maps
-to text the machine already accepts: a confirmed-outcome marker, a workflow
-continuation, a follow-up that restates the goal, or a command. These tests
+to state the machine already accepts: a typed workflow continuation, a follow-up
+that restates the goal, or a command. These tests
 drive the real machine (and the socket driver) with only the graph faked.
 """
 
@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
-from evaluate_routing import ProjectPolicyLoader  # noqa: E402
+from netzoo_agent_core.policy import ProjectPolicyLoader  # noqa: E402
 from netzoo_agent_core import session as session_module  # noqa: E402
 from netzoo_agent_core import settings  # noqa: E402
 from netzoo_agent_core.contracts import HumanMessage, LLMUsage, TaskDecision, WorkflowPlan  # noqa: E402
@@ -41,19 +41,15 @@ def _planning_mode():
     configure_runtime(**previous)
 
 
-def _tie_result(task: str = TASK, **extra) -> dict:
-    decision = TaskDecision.model_validate({
-        **extra,
-        "action": "no_tool", "in_scope": True, "should_execute": False, "confidence": 0.9, "reason": "Scripted.",
-        "capability_match_status": "ambiguous", "hypothesis_actions": TIE,
-        "clarification_question": "Which modeling assumption best matches your experiment?",
-        "outcome_hypotheses": [{
-            "outcome": {"operation": "infer", "input_artifacts": ["expression_matrix"],
-                        "artifact_type": "regulatory_network", "entity_types": ["tf", "gene"],
-                        "regulator_types": ["tf"], "target_types": ["gene"], "granularity": "aggregate"},
-            "confidence": 0.8, "evidence": [],
-        }],
-    })
+def _tie_result(task: str = TASK) -> dict:
+    """A lean decider's answer about three workflows (architecture repair stage 2: the older tie reply, whose options
+    confirmed a method with CONFIRMED_OUTCOME text, is gone with the older routing path)."""
+    from netzoo_agent_core.contracts.core_decision import CoreDecision
+
+    core = CoreDecision(kind="EXPLAIN", basis="lean", workflows=["PANDA", "OTTER", "GIRAFFE"], evidence={"lean": {
+        "reply": "PANDA, OTTER and GIRAFFE each build one TF-gene network for the whole cohort."}})
+    decision = TaskDecision(action="no_tool", in_scope=True, should_execute=False, confidence=1.0,
+                            intent_type="answer_question", reason="Lean.", core=core)
     plan = WorkflowPlan(workflow="NO-TOOL", objective=task, decision=decision.model_dump(), status="respond_only")
     state = {"decision": decision.model_dump(), "plan": plan.model_dump(),
              "messages": [HumanMessage(content=task)], "tool_results": [], "evaluation": None}
@@ -95,45 +91,14 @@ def test_the_reply_message_carries_its_card_and_the_prompt_its_options(tmp_path,
     assert "OTTER" in message.text  # the full reply is unchanged
     assert message.card["kind"] == "method_choice"
     assert isinstance(prompt, Prompt) and prompt.kind == "main"
-    assert [option["label"] for option in prompt.card["choices"]["options"]] == ["PANDA", "OTTER", "GIRAFFE"]
-
-
-def test_picking_a_method_confirms_it_without_the_reply_classifier(tmp_path, monkeypatch):
-    runtime, machine, _, _ = _after_tie(tmp_path, monkeypatch)
-    machine.submit("Use OTTER")
-    assert machine.state.pending_task.startswith("CONFIRMED_OUTCOME_ACTION=run_otter.")
-    assert "Do not execute it yet." in machine.state.pending_task
-    assert runtime.reply_resolver.resolve.call_count == 0
-    assert machine.state.pending_execute_once is False
+    assert [option["label"] for option in prompt.card["choices"]["options"]] == [
+        "Plan PANDA", "Plan OTTER", "Plan GIRAFFE"]
 
 
 def test_a_number_picks_the_option_shown_with_it(tmp_path, monkeypatch):
     _, machine, _, _ = _after_tie(tmp_path, monkeypatch)
     machine.submit("3")
-    assert machine.state.pending_task.startswith("CONFIRMED_OUTCOME_ACTION=run_giraffe.")
-
-
-RUN_TASK = "Run the analysis now: build one TF-gene regulatory network for the whole cohort from our data."
-
-
-def test_a_tied_run_request_asks_which_to_run_and_a_pick_plans_it(tmp_path, monkeypatch):
-    """Verdict layer step 1 (r17 PL1, PQ1, PQ2): the user asked for a run; picking a tied workflow plans it."""
-    monkeypatch.setattr(session_module, "SESSION_ROOT", tmp_path / "sessions")
-    result = _tie_result(RUN_TASK, execution_requested=True)
-    runtime, machine = _machine([result, result])
-    _run_until_prompt(machine)
-    machine.submit(RUN_TASK)
-    prompt, events = _run_until_prompt(machine)
-    message = next(event for event in events if event.kind == "message")
-    assert "You asked me to run this, and PANDA, OTTER and GIRAFFE all fit it. Tell me which one to run" in message.text
-    choices = prompt.card["choices"]
-    assert choices["question"] == "Which workflow should I run?"
-    assert [(option["answer"], option["resolution"]) for option in choices["options"]] == [
-        ("Start planning PANDA", "plan_workflow"), ("Start planning OTTER", "plan_workflow"),
-        ("Start planning GIRAFFE", "plan_workflow")]
-    machine.submit("Start planning OTTER")
-    assert machine.state.pending_task and "run_otter" in str(machine.state.pending_continuation)
-    assert machine.state.pending_execute_once is False and settings.EXECUTE_TOOLS is False
+    assert machine.state.pending_continuation.action == "run_giraffe"  # typed: no model reads the pick
 
 
 def test_start_a_new_task_returns_to_the_first_question(tmp_path, monkeypatch):
@@ -157,7 +122,7 @@ def test_no_option_grants_execution(tmp_path, monkeypatch):
         _, machine, prompt, _ = _after_tie(tmp_path, monkeypatch)
         machine.submit(str(index))
         assert machine.state.pending_execute_once is False
-        assert "Do not execute it yet." in machine.state.pending_task
+        assert machine.state.pending_continuation is not None  # planned, never run unasked
         assert settings.EXECUTE_TOOLS is False
 
 
@@ -201,7 +166,7 @@ def test_the_socket_driver_sends_the_card_with_the_message_and_the_view(tmp_path
         message = harness.next("message")
         assert message.payload["card"]["kind"] == "method_choice"
         view = harness.next("view")
-        assert view.payload["card"]["choices"]["options"][0]["answer"] == "Use PANDA"
+        assert view.payload["card"]["choices"]["options"][0]["label"] == "Plan PANDA"
         harness.answer("exit")
         harness.next("stopped")
 

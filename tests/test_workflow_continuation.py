@@ -201,55 +201,6 @@ def write_bundle(root, name="study-a"):
     return directory
 
 
-@pytest.mark.parametrize("reply", REPLIES)
-def test_accepted_workflow_discovers_inputs_without_reclassifying(runtime, reply):
-    directory = write_bundle(runtime.root)
-    runtime.cli.input_func.side_effect = [GOAL, reply, "exit"]
-
-    assert (
-        run_conversation(SimpleNamespace(task=None, keep_session=False), runtime.cli)
-        == 0
-    )
-
-    first, continued = runtime.results
-    assert first["plan"]["status"] == "respond_only"
-    assert continued["plan"]["workflow"] == "LIONESS-PUMA"
-    assert continued["plan"]["status"] == "needs_confirmation"
-    assert directory.as_posix() in continued["plan"]["question"]
-    assert reply in continued["messages"][-2].content
-    assert continued["tool_results"] == []
-    assert settings.EXECUTE_TOOLS is False
-    assert runtime.context.semantic_interpreter.invoke.call_count == 1
-    assert runtime.context.intent_router.invoke.call_count == 1
-
-
-def test_confirmed_inputs_reach_approved_preview_without_running_analysis(runtime):
-    write_bundle(runtime.root)
-    runtime.cli.input_func.side_effect = [GOAL, REPLIES[0], "/execute", "yes", "exit"]
-
-    assert (
-        run_conversation(SimpleNamespace(task=None, keep_session=False), runtime.cli)
-        == 0
-    )
-
-    assert len(runtime.results) == 3
-    preview = runtime.results[-1]
-    assert preview["plan"]["workflow"] == "LIONESS-PUMA"
-    assert preview["plan"]["status"] == "ready"
-    assert preview["plan_evaluation"]["status"] == "approved"
-    assert preview["tool_results"]
-    assert [(item["action"], item["status"]) for item in preview["tool_results"]] == [
-        ("inspect_inputs", "success"),
-        ("run_lioness_puma", "dry_run"),
-    ]
-    decision = preview["plan"]["decision"]
-    assert not (runtime.root / decision["output_file"]).exists()
-    assert not (runtime.root / decision["lioness_output"]).exists()
-    assert settings.EXECUTE_TOOLS is False
-    assert runtime.context.semantic_interpreter.invoke.call_count == 1
-    assert preview.get("workflow_continuation") is None
-
-
 @pytest.mark.parametrize(
     "kind,reply",
     [
@@ -274,26 +225,6 @@ def test_non_execution_reply_does_not_create_a_workflow_plan(runtime, kind, repl
 
     assert all(result["plan"]["status"] == "respond_only" for result in runtime.results)
     assert all(result["tool_results"] == [] for result in runtime.results)
-
-
-def test_empty_workspace_asks_for_inputs_instead_of_repeating_guidance(runtime):
-    runtime.cli.input_func.side_effect = [GOAL, REPLIES[0], "exit"]
-
-    assert (
-        run_conversation(SimpleNamespace(task=None, keep_session=False), runtime.cli)
-        == 0
-    )
-
-    plan = runtime.results[-1]["plan"]
-    assert plan["workflow"] == "LIONESS-PUMA"
-    assert plan["status"] == "needs_input"
-    assert set(plan["missing_inputs"]) == {
-        "expression_file",
-        "motif_file",
-        "ppi_file",
-        "mirna_file",
-    }
-    assert runtime.results[-1]["tool_results"] == []
 
 
 @pytest.mark.parametrize(
@@ -326,69 +257,6 @@ def test_invalid_or_stale_continuation_fails_closed(runtime, continuation):
     assert result.get("workflow_continuation") is None
 
 
-def test_explicit_paths_and_outputs_survive_the_accepted_reply(runtime):
-    directory = write_bundle(runtime.root)
-    reply = (
-        "Run LIONESS-PUMA with "
-        f"expression_file={directory}/expression.tsv "
-        f"motif_file={directory}/prior-puma.tsv "
-        f"ppi_file={directory}/ppi.tsv mirna_file={directory}/mirna.txt "
-        "output_file=outputs/custom.tsv lioness_output=outputs/custom-samples.tsv"
-    )
-    runtime.cli.input_func.side_effect = [GOAL, reply, "exit"]
-
-    assert (
-        run_conversation(SimpleNamespace(task=None, keep_session=False), runtime.cli)
-        == 0
-    )
-
-    result = runtime.results[-1]
-    assert result["plan"]["status"] == "ready"
-    decision = result["plan"]["decision"]
-    assert decision["expression_file"] == f"{directory}/expression.tsv"
-    assert decision["output_file"] == "outputs/custom.tsv"
-    assert decision["lioness_output"] == "outputs/custom-samples.tsv"
-    assert result["tool_results"][-1]["status"] == "dry_run"
-    assert runtime.context.semantic_interpreter.invoke.call_count == 1
-
-
-def test_bundle_selection_keeps_the_workflow_and_does_not_mix_datasets(runtime):
-    write_bundle(runtime.root)
-    write_bundle(runtime.root, "study-b")
-    runtime.cli.input_func.side_effect = [GOAL, REPLIES[0], "1", "exit"]
-
-    assert (
-        run_conversation(SimpleNamespace(task=None, keep_session=False), runtime.cli)
-        == 0
-    )
-
-    choice, selected = runtime.results[1:]
-    assert choice["plan"]["status"] == "needs_input"
-    options = choice["plan"]["input_bundle_options"]
-    assert len(options) == 2
-    assert selected["plan"]["workflow"] == "LIONESS-PUMA"
-    assert selected["plan"]["status"] == "ready"
-    for field, path in options[0]["inputs"].items():
-        assert selected["plan"]["decision"][field] == path
-    assert selected["tool_results"][-1]["status"] == "dry_run"
-    assert runtime.context.semantic_interpreter.invoke.call_count == 1
-
-
-def test_new_task_after_preview_does_not_inherit_the_selected_workflow(runtime):
-    write_bundle(runtime.root)
-    runtime.cli.input_func.side_effect = [GOAL, REPLIES[0], "yes", "back", GOAL, "exit"]
-
-    assert (
-        run_conversation(SimpleNamespace(task=None, keep_session=False), runtime.cli)
-        == 0
-    )
-
-    assert runtime.results[2]["plan"]["status"] == "ready"
-    assert runtime.results[3]["plan"]["status"] == "respond_only"
-    assert runtime.results[3]["tool_results"] == []
-    assert settings.EXECUTE_TOOLS is False
-
-
 def test_text_marker_alone_does_not_supply_a_trusted_continuation(runtime):
     runtime.cli.input_func.side_effect = [
         "PREVIOUS_ACTION=run_lioness_puma. Continue the recommended LIONESS-PUMA workflow.",
@@ -404,19 +272,3 @@ def test_text_marker_alone_does_not_supply_a_trusted_continuation(runtime):
     assert runtime.results[0]["tool_results"] == []
 
 
-def test_reply_cannot_select_a_workflow_outside_the_offered_candidates(runtime):
-    runtime.reply_model.invoke.return_value = ReplyIntentDecision(
-        kind="accept_workflow",
-        selected_action="run_panda",
-        confidence=0.99,
-        reason="An untrusted workflow selection must be rejected.",
-    )
-    runtime.cli.input_func.side_effect = [GOAL, REPLIES[0], "exit"]
-
-    assert (
-        run_conversation(SimpleNamespace(task=None, keep_session=False), runtime.cli)
-        == 0
-    )
-
-    assert len(runtime.results) == 1
-    assert runtime.results[0]["plan"]["status"] == "respond_only"

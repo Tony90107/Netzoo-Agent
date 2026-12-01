@@ -48,18 +48,6 @@ def plan_step(policy, action: str) -> ReplyOption:
     )
 
 
-def _confirm(policy, action: str, label: str) -> ReplyOption:
-    name = workflow_name(policy, action)
-    return ReplyOption(
-        key=f"confirm-{action}",
-        label=label.format(name=name),
-        description="Explains that workflow for this goal and what it needs; runs nothing.",
-        answer=label.format(name=name),
-        action=action,
-        resolution="confirm_workflow",
-    )
-
-
 def next_steps(prompt: NextTurnPrompt, policy, *, outputs: list[str], has_choices: bool) -> list[ReplyOption]:
     steps: list[ReplyOption] = []
     kind = prompt.kind
@@ -80,8 +68,6 @@ def next_steps(prompt: NextTurnPrompt, policy, *, outputs: list[str], has_choice
             answer="continue",
             resolution="command",
         ))
-    elif kind == "alternative_outcome" and prompt.alternative_action in policy.workflows:
-        steps.append(_confirm(policy, prompt.alternative_action, "Yes, use {name}"))
     elif kind == "failed":
         steps.append(ReplyOption(
             key="doctor",
@@ -89,14 +75,6 @@ def next_steps(prompt: NextTurnPrompt, policy, *, outputs: list[str], has_choice
             description="Checks the container, NetZoo installation and paths; runs no analysis.",
             answer="/doctor",
             resolution="command",
-        ))
-    elif kind == "unsupported":
-        steps.append(ReplyOption(
-            key="capabilities",
-            label="Show what NetZoo can do here",
-            description="Lists the registered workflows and what each produces.",
-            answer="Which analyses can the registered NetZoo workflows run, and what does each produce?",
-            resolution="follow_up",
         ))
     if outputs:
         steps.insert(0, ReplyOption(
@@ -107,6 +85,6 @@ def next_steps(prompt: NextTurnPrompt, policy, *, outputs: list[str], has_choice
             resolution="open_outputs",
             paths=outputs[:20],
         ))
-    if kind != "initial" and (steps or has_choices or kind in {"completed", "clarify_outcome", "retrieval"}):
+    if kind != "initial" and (steps or has_choices or kind == "completed"):
         steps.append(NEW_TASK)
     return steps

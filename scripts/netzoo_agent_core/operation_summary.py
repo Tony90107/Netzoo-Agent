@@ -90,21 +90,25 @@ def _message_text(message: Any) -> str:
 
 
 _CONTINUATIONS = (
-    ("accepted the previous capability recommendation", "You accepted the recommended workflow."),
-    ("Selected input:", "You selected the inputs to use."),
+    ("The user picked it from the options offered.", "You picked this workflow from the options offered."),
+    ("accepted the previous capability recommendation", "You accepted the recommended workflow."),  # older sessions
+    ("Selected input:", "You selected the inputs to use."),  # older sessions
 )
+# A picked workflow's turn opens with these words (cli/follow_up.continuation_message); older sessions stored the
+# PREVIOUS_ACTION marker the older routing path read.
+_CONTINUATION_OPENINGS = ("Continue with the ", "PREVIOUS_ACTION=")
 
 
 def _continuation(text: str) -> str:
-    """A reply the app turned into a typed continuation (``PREVIOUS_ACTION=...``), said the way the user gave it."""
+    """A reply the app turned into a typed continuation, said the way the user gave it."""
     return next((said for marker, said in _CONTINUATIONS if marker in text), "You answered the agent's question.")
 
 
 def _request(state: dict) -> tuple[str, str]:
     """The request and, on a follow-up turn, the user's reply to the agent.
 
-    A follow-up arrives as "Previous NetZoo goal: ...\nUser follow-up: ..."; a confirmed choice arrives as a typed
-    continuation (``PREVIOUS_ACTION=...``) whose request is the user's earlier message.
+    A follow-up arrives as "Previous NetZoo goal: ...\nUser follow-up: ..."; a picked workflow arrives as a typed
+    continuation ("Continue with the X workflow. ...") whose request is the user's earlier message.
     """
     humans = [
         _message_text(message) for message in state.get("messages") or []
@@ -112,7 +116,7 @@ def _request(state: dict) -> tuple[str, str]:
     ]
     reply = ""
     for text in reversed(humans):
-        if "PREVIOUS_ACTION=" in text:
+        if text.startswith(_CONTINUATION_OPENINGS):
             reply = reply or _continuation(text)
             continue
         goal = re.match(r"^Previous NetZoo goal:\s*(.*?)\nUser follow-up:(.*)$", text, re.DOTALL)

@@ -7,10 +7,10 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field
 from typing_extensions import NotRequired, TypedDict
 
-from ..framework_compat import add_messages
 from ..settings import DEFAULT_TASK_TOKEN_BUDGET
 from ..trace_contracts import LLMCallUsage
 from workflow_registry import Granularity, RecommendedAction
+from ..framework_compat import add_messages
 
 class AgentState(TypedDict):
     messages: Annotated[list, add_messages]
@@ -33,7 +33,8 @@ class AgentState(TypedDict):
     outcome_hypotheses: NotRequired[list[dict]]
     capability_match: NotRequired[dict]
     workflow_continuation: NotRequired[dict | None]
-    method_comparison: NotRequired[dict | None]
+    # Architecture repair stage 2: the preparation step a chain offers next, accepted by the user (`ChainNext`).
+    chain_next: NotRequired[dict | None]
     input_confirmation: NotRequired[dict | None]  # repair phase 3: contracts.InputConfirmation
     # Plan item 2: what this turn's request states and forbids, read once from
     # the full message; planning and plan evaluation read it too.
@@ -42,8 +43,6 @@ class AgentState(TypedDict):
     reply_kind: NotRequired[str]
     # Log 355: the verified study purpose of this turn's request (design, claims, source).
     study_purpose: NotRequired[dict | None]
-    # Log 380 (plan item 4): what the request says about its TF priors and miRNA data.
-    data_facts: NotRequired[dict | None]
     # Harness repair P3: the task's questions, answers and rounds before this turn (`contracts.task_state`).
     task_state: NotRequired[dict | None]
     # Harness repair P4: the input files this turn's steps used, by canonical path (`contracts.memory.InputRevision`),

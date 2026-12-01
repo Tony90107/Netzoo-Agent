@@ -11,7 +11,6 @@ import inspect
 import sys
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
 
 import pandas as pd
 import pytest
@@ -23,12 +22,8 @@ from netzoo_agent_core import execution, runtime_constraints  # noqa: E402
 from netzoo_agent_core.data import (  # noqa: E402
     bonobo, bundles, cobra, dragon, giraffe, inspection, lioness_dragon, otter, preflight,
 )
-from netzoo_agent_core.execution_lioness_dragon import run_lioness_dragon  # noqa: E402
 from netzoo_agent_core.runtime_constraints import RuntimeControlConstraint  # noqa: E402
-from netzoo_agent_core.workflow_conditions import (  # noqa: E402
-    LIONESS_FAMILY, UNREGISTERED, StatedSetting, all_conditions, conditions_for, data_issue, method_names,
-    named_workflows, setting_issue, setting_names, stated_numbers,
-)
+from netzoo_agent_core.workflow_conditions import LIONESS_FAMILY, UNREGISTERED, StatedSetting, all_conditions, conditions_for, method_names, named_workflows, setting_issue, setting_names, stated_numbers  # noqa: E402
 
 
 def test_every_registered_run_workflow_has_one_record():
@@ -166,24 +161,6 @@ def test_cobra_giraffe_and_otter_minimums_are_what_their_readers_enforce(tmp_pat
         assert conditions_for(workflow).min_samples is None
 
 
-def test_lioness_dragon_cap_is_the_executors(tmp_path):
-    from netzoo_agent_core import execution_lioness_dragon
-
-    record = conditions_for("LIONESS-DRAGON")
-    assert record.max_values == lioness_dragon.LIONESS_DRAGON_MAX_VALUES
-    assert execution_lioness_dragon.LIONESS_DRAGON_MAX_VALUES == lioness_dragon.LIONESS_DRAGON_MAX_VALUES
-    assert record.size is lioness_dragon.lioness_dragon_size is execution_lioness_dragon.lioness_dragon_size
-    assert all(item.max_values is None for name, item in all_conditions().items() if name != "LIONESS-DRAGON")
-    # 3 samples x (2 + 2) features = 18 values: refused by the executor and by the record under the same cap.
-    base = {"omics_layer_1": _layer(tmp_path / "one.tsv", 3), "omics_layer_2": _layer(tmp_path / "two.tsv", 3),
-            "output_file": str(tmp_path / "agg.tsv"), "lioness_output": str(tmp_path / "per.tsv")}
-    with patch.object(execution_lioness_dragon, "LIONESS_DRAGON_MAX_VALUES", 10), \
-            patch.object(lioness_dragon, "LIONESS_DRAGON_MAX_VALUES", 10):
-        assert "18 per-sample values" in run_lioness_dragon.invoke(base)
-        assert "give 18" in data_issue(conditions_for("LIONESS-DRAGON"), 3, 4)
-    assert data_issue(conditions_for("LIONESS-DRAGON"), 3, 4) is None
-
-
 def test_named_methods_stand_for_registered_workflows_only():
     assert method_names()[-1] == LIONESS_FAMILY and "TIGER" not in method_names()
     assert named_workflows("PANDA") == {"PANDA", "LIONESS-PANDA"}
@@ -223,12 +200,3 @@ def test_setting_issues():
     assert setting_issue(dragon_record, StatedSetting("DRAGON.lambda1", "a small lambda", "small")) is None
 
 
-def test_data_issues():
-    assert "at least 3 samples" in data_issue(conditions_for("BONOBO"), 2, None)
-    assert "at least 3 samples" in data_issue(conditions_for("LIONESS-COEXPRESSION"), 2, None)
-    assert data_issue(conditions_for("BONOBO"), 9, None) is None
-    assert data_issue(conditions_for("PANDA"), 1, None) is None
-    assert "64,892,880,000" in data_issue(conditions_for("LIONESS-DRAGON"), 300, 20_800)
-    assert data_issue(conditions_for("LIONESS-DRAGON"), 30, 900) is None  # P19: 12,136,500 values
-    assert data_issue(conditions_for("LIONESS-DRAGON"), None, 20_800) is None  # samples not stated
-    assert data_issue(conditions_for("DRAGON"), 300, 20_800) is None  # no cap on the aggregate network

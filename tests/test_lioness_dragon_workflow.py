@@ -199,32 +199,6 @@ def test_lioness_otter_is_named_only_for_an_otter_style_gap(tags, listed):
     assert "run_lioness_otter" not in ACTION_DEFINITIONS
 
 
-def test_a_per_sample_request_is_answered_with_lioness_dragon_directly():
-    from netzoo_agent_core.contracts import RequestedOutcome
-    from netzoo_agent_core.interpretation.concept_answers import render_workflow_composition_guidance
-    from netzoo_agent_core.policy import ProjectPolicyLoader
-
-    policy = ProjectPolicyLoader(Path(__file__).parents[1]).load()
-    decision = TaskDecision(
-        action="no_tool", in_scope=True, should_execute=False, intent_type="answer_question",
-        confidence=1.0, reason="Per-sample multi-omic guidance.", capability_match_status="exact",
-        matched_actions=["run_lioness_dragon"], recommended_actions=["run_dragon", "run_lioness_dragon"],
-        requested_outcome=RequestedOutcome(operation="infer", artifact_type="multi_omic_network",
-                                           granularity="sample_specific"),
-    )
-    answer = render_workflow_composition_guidance(decision, policy, None)
-    # The same direct card LIONESS-PANDA gets, with readable input labels (live
-    # trials in Log 291 showed the generic two-workflow card and raw field names).
-    assert "For the sample-specific output you described, use **LIONESS-DRAGON**." in answer
-    assert "`omics_layer_1`: Omics layer 1 (samples x features)" in answer
-    assert "`omics_layer_1`: omics_layer_1" not in answer
-    assert "You do not need to run **DRAGON** separately" in answer
-    unstated = decision.model_copy(update={"requested_outcome": decision.requested_outcome.model_copy(
-        update={"granularity": "unknown"})})
-    assert "I matched your goal to an aggregate and a sample-specific workflow." in (
-        render_workflow_composition_guidance(unstated, policy, None) or "")
-
-
 def test_module_constants_are_the_declared_ones():
     assert module.LIONESS_DRAGON_MIN_SAMPLES == 3
     assert module.LIONESS_DRAGON_MAX_VALUES == 20_000_000

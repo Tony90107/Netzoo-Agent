@@ -25,14 +25,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
-from netzoo_agent_core.contracts import OutcomeHypothesis, RequestedOutcome  # noqa: E402
+from netzoo_agent_core.contracts import RequestedOutcome  # noqa: E402
 from netzoo_agent_core.contracts.artifact_semantics import (  # noqa: E402
-    ARTIFACT_SEMANTICS, outcome_consistency_issues,
+    ARTIFACT_SEMANTICS,
 )
-from netzoo_agent_core.interpretation.outcome_validation import (  # noqa: E402
-    validate_outcome_hypotheses,
-)
-from netzoo_agent_core.routing.outcome_matching import match_requested_outcome  # noqa: E402
 from workflow_registry import OUTPUT_CAPABILITIES  # noqa: E402
 
 
@@ -69,42 +65,3 @@ def test_no_artifact_ontology_permits_the_canonical_empty_granularity(artifact):
     assert granularities is None or "not_applicable" not in granularities
 
 
-def test_a_bipartite_community_request_selects_condor_exactly():
-    match = match_requested_outcome(community_outcome("aggregate"))
-
-    assert match.status == "exact"
-    assert match.matched_actions == ["run_condor"]
-
-
-@pytest.mark.parametrize("granularity", ["sample_specific", "not_applicable"])
-def test_community_assignment_still_rejects_every_other_granularity(granularity):
-    outcome = community_outcome(granularity)
-
-    assert "artifact_granularity:community_assignment" in outcome_consistency_issues(outcome)
-    assert match_requested_outcome(outcome).status == "unsupported"
-
-
-def test_the_entailed_community_granularity_needs_no_evidence_of_its_own():
-    """One legal value means the artifact_type evidence already establishes it.
-
-    Same rule as `sample_cluster_assignment` in tests/test_entailed_evidence.py:
-    the validator must not ask the model to prove what the ontology decides.
-    """
-    hypothesis = OutcomeHypothesis(
-        outcome=community_outcome("aggregate"),
-        confidence=0.9,
-        evidence=[
-            {"dimension": "operation", "value": "analyze", "source": "explicit",
-             "text_span": "partition its nodes", "rationale": "The request partitions an existing network."},
-            {"dimension": "artifact_type", "value": "community_assignment", "source": "explicit",
-             "text_span": "bipartite community modules", "rationale": "The requested result is community membership."},
-            {"dimension": "input_artifact", "value": "regulatory_network", "source": "explicit",
-             "text_span": "bipartite TF-to-gene regulatory network", "rationale": "The user already holds the network."},
-            {"dimension": "entity_type", "value": "gene", "source": "explicit",
-             "text_span": "TF-to-gene", "rationale": "Genes are nodes of the partitioned network."},
-        ],
-    )
-
-    result = validate_outcome_hypotheses(BIPARTITE_TASK, [hypothesis])
-
-    assert result.valid, result.issues

@@ -23,17 +23,15 @@ from .interpretation.extraction import _task_path
 from workflow_registry import ACTION_DEFINITIONS
 
 from .method_names import LIONESS_FAMILY, bare_lioness, registered_workflows
-from .routing.capability import has_explicit_advice_intent, is_workflow_information_request
 from .routing.path_tokens import is_path_token
 from .settings import INPUT_ROLE_FIELDS
 
 if TYPE_CHECKING:
-    from .contracts.outcomes import SemanticInterpretation
+    pass
 
 __all__ = [
     "CHAINABLE_ACTIONS", "NEED_METHODS", "build_normalization_decision", "chained_action", "decision_from_needs",
-    "method_named", "methods_for_needs", "named_methods", "needs_normalization_reading", "normalization_decision",
-    "named_normalization_decision", "normalization_requested", "verified_needs", "METHOD_OPTION_LINES", "method_choice_evidence",
+    "method_named", "methods_for_needs", "named_methods", "verified_needs", "METHOD_OPTION_LINES", "method_choice_evidence",
     "normalize_first_request", "with_raw_count_note", "SMOOTH_QUANTILE_NOTE",
 ]
 
@@ -45,13 +43,6 @@ _METHOD_WORDS = {
     "fpkm": r"(?<![A-Za-z0-9])[fr]pkm(?![A-Za-z0-9])",
 }
 _METHODS = {method: re.compile(words, re.I) for method, words in _METHOD_WORDS.items()}
-_SNAIL = re.compile("|".join(f"(?:{words})" for words in _METHOD_WORDS.values()), re.I)  # any method named
-_NORMALIZE_EXPRESSION = re.compile(
-    r"normali[sz]\w*\b.{0,80}?\b(?:counts?|expression|matrix|rna-?seq)\b"
-    r"|\b(?:counts?|expression|matrix|rna-?seq)\b.{0,40}?normali[sz]"
-    r"|(?:標準化|正規化|常態化)",
-    re.I | re.S,
-)
 _NEGATED = re.compile(
     r"\b(?:do\s*n[o']t|don't|never|without|no|skip|not)\s+(?:\w+\s+){0,2}"
     r"(?:normali[sz]|snail|qsmooth|rle\b|tmm\b|[fr]pkm\b|deseq|edger|quantile)"
@@ -114,10 +105,6 @@ def _named_workflows(task: str) -> list[str]:
     return list(dict.fromkeys(workflows.get(bare_lioness(task) if name == LIONESS_FAMILY else name, name) for _, _, name in spans))
 
 
-def _names_network_workflow(task: str) -> bool:
-    return bool(_named_workflows(task))
-
-
 def chained_action(task: str, *, normalizing_read: bool = False) -> str | None:
     """The one workflow a "normalize, then run it" request names, when it reads a normalized expression matrix.
 
@@ -132,21 +119,6 @@ def chained_action(task: str, *, normalizing_read: bool = False) -> str | None:
 def named_methods(task: str) -> list[str]:
     """The normalization methods the request names (SNAIL when it names none)."""
     return [method for method, words in _METHODS.items() if words.search(task)]
-
-
-def normalization_requested(task: str, interpretation: SemanticInterpretation | None = None) -> bool:
-    """The request asks, now, for one normalization of an expression matrix (and at most a workflow after it)."""
-    if not (_SNAIL.search(task) or _NORMALIZE_EXPRESSION.search(task)):
-        return False
-    if len(named_methods(task)) > 1:  # one method per step; "compare RLE and TMM" is not read as one of them
-        return False
-    asked = _asks_named_method(task)
-    if _NEGATED.search(task) or (not asked and (is_workflow_information_request(task) or has_explicit_advice_intent(task))):
-        return False
-    if _names_network_workflow(task) and chained_action(task) is None:
-        return False
-    commanded = interpretation is not None and interpretation.request_mode == "execute"
-    return asked or commanded or bool(_COMMAND.search(task.strip()))
 
 
 def _not_a_matrix(chunk: str) -> bool:
@@ -243,22 +215,6 @@ def method_named(task: str) -> str | None:
     return named[0] if len(named) == 1 else None
 
 
-def needs_normalization_reading(task: str, interpretation: SemanticInterpretation | None = None) -> bool:
-    """A command, about an expression matrix, that no registered workflow answered and that may describe a
-    normalization in its own words ("make /data/counts.tsv comparable across sequencing depths"): the need reader
-    is asked. A question, a negation or another named workflow is never read as one."""
-    if _NEGATED.search(task) or is_workflow_information_request(task) or has_explicit_advice_intent(task):
-        return False
-    if _names_network_workflow(task) and (
-        chained_action(task, normalizing_read=True) is None or not _SEQUENCE.search(task)
-    ):  # a named workflow is only a follower: "make ... comparable, then run PANDA"
-        return False
-    if "expression_file" not in _request_paths(task):
-        return False
-    commanded = interpretation is not None and interpretation.request_mode == "execute"
-    return commanded or bool(_COMMAND.search(task.strip()))
-
-
 def _in_named_folder(task: str, paths: dict[str, str]) -> dict[str, str]:
     """A bare input file name read in the one folder the request names, when the file is there (2026-11-29, live:
     "counts ... are in data/porcupine-demo-ov (tcga_ov_40_raw_counts.tsv)" planned SNAIL on the bare name, which does
@@ -307,27 +263,6 @@ def decision_from_needs(task: str, needs: list[NeedReading]) -> TaskDecision:
     return build_normalization_decision(
         task, method, NormalizationChoice(source="need", needs=needs, candidates=candidates),
     )
-
-
-def normalization_decision(task: str, interpretation: SemanticInterpretation | None = None) -> TaskDecision | None:
-    """The request read without the need reader: the named method, or SNAIL by default."""
-    if not normalization_requested(task, interpretation):
-        return None
-    if method := method_named(task):
-        # The continuation of an asked choice carries the answer as an assignment: it was chosen, not named.
-        source = "answered" if re.search(r"\bPREVIOUS_ACTION=normalize_expression\b", task) else "named"
-        return build_normalization_decision(task, method, NormalizationChoice(source=source, candidates=[method]))
-    return build_normalization_decision(task, "snail", NormalizationChoice(source="default"))
-
-
-def named_normalization_decision(task: str) -> TaskDecision | None:
-    """A commanded normalization whose method the request names, read from its words alone (2026-11-10).
-
-    Like SPONGE, it is decided before the semantic interpreter: a named method needs no reading, and an interpreter
-    whose output fails validation dropped "Normalize counts.tsv with SNAIL, using the tissue groups in groups.tsv"
-    to "no registered workflow" (live 2026-11-09, 1 of 2). A request naming no method still goes to the need reader.
-    """
-    return normalization_decision(task) if method_named(task) else None
 
 
 # One line per method for the choice: what you get · how it differs · when to use it.

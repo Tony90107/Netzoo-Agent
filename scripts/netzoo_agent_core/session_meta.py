@@ -236,7 +236,7 @@ def readable_request(task: str) -> str:
     goal = re.match(r"^Previous NetZoo goal:\s*(.*?)\nUser follow-up:", text, re.DOTALL)
     if goal:
         return readable_request(goal.group(1))
-    if (not text or text.startswith("/") or re.match(r"^(?:CONFIRMED_OUTCOME_ACTION|PREVIOUS_ACTION)=", text)
+    if (not text or text.startswith("/") or re.match(r"^(?:CONFIRMED_OUTCOME_ACTION=|PREVIOUS_ACTION=|Continue with the \S+ (?:workflow|step))", text)
             or text.casefold() in _COMMAND_WORDS or re.fullmatch(r"[\d\s,]+", text)):
         return ""
     return text.splitlines()[0].strip()[:160]

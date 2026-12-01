@@ -69,28 +69,13 @@ def unchecked_reply(core) -> str:
                         f"nothing was selected and nothing runs.{named}", "Ask again to re-run the check.", _CLOSING])
 
 
-def _with_background(result: dict, core, reply) -> dict:
-    """couldn't-match-2026-11-18: the refusal with its labelled general background, when the call recorded one."""
-    from .general_background import with_background
-
-    text = ((core.evidence or {}).get("general_background") or {}).get("text")
-    if not text:
-        return result
-    content = with_background(str(result["messages"][-1].content), text, _CLOSING)
-    return {**reply(content, result["reply_kind"]),
-            **{key: value for key, value in result.items() if key not in ("messages", "reply_kind")}}
-
-
 def core_view(context, state, reply) -> dict | None:
     """The whole reply for a CLARIFY, ASK, DECLINE or UNCHECKED call; None for DO (its renderers answer it)."""
     from ..contracts import TaskDecision
     from ..llm import latest_user_task
     from .ask_facts import ask_result
-    from .capability_check import full_gap_result, needed_fact_reply, understanding_paragraph
     from .clarify_goal import clarify_result
     from .outside_steps import with_outside_steps
-    from .run_hold import held_run_result
-    from .unconfirmed_routes import unconfirmed_result
 
     if state.get("tool_results"):
         return None
@@ -98,9 +83,9 @@ def core_view(context, state, reply) -> dict | None:
     task = latest_user_task(state.get("messages") or [])
     if decision.core is None:  # a decision made before the core call (older sessions, direct calls): only the
         from ..contracts.core_decision import CoreDecision, DeclinedPart  # text boundaries, which no longer reply
-        from .core_decision import _boundary                               # on their own, still answer it
+        from .continuation_core import boundary                            # on their own, still answer it
 
-        if (found := _boundary(decision, task)) is None:
+        if (found := boundary(decision, task)) is None:
             return None
         core = CoreDecision(kind="DECLINE", basis=found[0], declined=[DeclinedPart(quote="", line=found[1])])
         return reply(decline_reply(core), DECLINE_KIND)
@@ -129,24 +114,9 @@ def core_view(context, state, reply) -> dict | None:
     if core.kind == "CLARIFY":
         return clarify_result(state, reply)
     if core.kind == "ASK":
-        check = decision.capability_check
-        if core.basis == "needs_fact" and check is not None and check.needed_facts():
-            return reply(needed_fact_reply(check, understanding_paragraph(check) or ""), "needs_fact")
         return ask_result(state, reply)
     if core.kind == "DECLINE":
-        if core.basis == "full_gap" and (gap := full_gap_result(state, reply)) is not None:
-            return _with_background(gap, core, reply)
         from .reason_layers import nearest_or_options
 
-        return _with_background(
-            reply(with_outside_steps(decline_reply(core, nearest_or_options(decision)), decision, task), DECLINE_KIND),
-            core, reply)
-    if core.basis == "routing_failed":  # the system's own failure: never reported as an unclear question
-        from .unresolved_router_fallback import render_unresolved_router_fallback
-
-        return reply(render_unresolved_router_fallback(decision, task), "unresolved")
-    if core.basis.startswith("run_held") and (held := held_run_result(state, reply, understanding_paragraph)):
-        return held
-    if core.basis == "check_unconfirmed" and (found := unconfirmed_result(context, state, reply)) is not None:
-        return found
+        return reply(with_outside_steps(decline_reply(core, nearest_or_options(decision)), decision, task), DECLINE_KIND)
     return reply(unchecked_reply(core), UNCHECKED_KIND)

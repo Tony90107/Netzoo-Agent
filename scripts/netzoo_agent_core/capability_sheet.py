@@ -27,7 +27,7 @@ import yaml
 
 from workflow_registry import ACTION_DEFINITIONS, RUN_ACTIONS
 
-__all__ = ["SheetEntry", "SHEET_PATH", "data_units", "takes_unit", "result_forms", "RESULT_FORMS", "load_sheet", "sheet_entries",
+__all__ = ["SheetEntry", "SHEET_PATH", "data_units", "result_forms", "RESULT_FORMS", "load_sheet", "sheet_entries",
            "lean_entries",
            "entry", "in_view", "produced_text", "produces_ids", "not_produced_ids", "result_families"]
 
@@ -220,11 +220,6 @@ def data_units() -> frozenset[str]:
     return frozenset().union(*(item.data_units for item in sheet_entries().values() if item.kind == "produces"))
 
 
-def takes_unit(item: SheetEntry, unit: str | None) -> bool:
-    """The entry's workflow takes data of this unit; an unstated unit is bulk samples (judgment default)."""
-    return (unit if unit and unit != "not_stated" else "bulk_samples") in item.data_units
-
-
 RESULT_FORMS = {
     "group_membership": {"one_group", "several_groups", "not_stated", "not_about_groups"},
     "time_model": {"dynamic", "not_dynamic"},
@@ -246,15 +241,6 @@ def produced_text(action: str) -> str:
     texts = [item.text for item in sheet_entries().values()
              if item.kind == "produces" and item.action == action and item.level == "direct"]
     return " ".join(texts[:2])
-
-
-def per_group_entries(keys: list[str], scale: str | None) -> list[str]:
-    """per-group-base-2026-10-29 (live pg1 X10, W20): for one result per group, each per-sample entry's base entry
-    (`aggregate_entry`) in its place -- the base method run once per group gives it, without per-sample networks
-    nobody asked for. Any other scale is left alone (Log 397: a cohort-level ask fits LIONESS too)."""
-    if scale != "per_group":
-        return keys
-    return list(dict.fromkeys(entry(key).aggregate_entry or key for key in keys))
 
 
 def entry(key: str) -> SheetEntry:

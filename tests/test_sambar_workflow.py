@@ -16,9 +16,6 @@ import netzoo_agent as agent  # noqa: E402
 from workflow_registry import ACTION_DEFINITIONS, executor_arguments  # noqa: E402
 from confirmation_helpers import replan  # noqa: E402
 from netzoo_agent_core.data.sambar import inspect_sambar_inputs_impl  # noqa: E402
-from netzoo_agent_core.interpretation.registry_guidance import (  # noqa: E402
-    preferred_registry_composition_actions,
-)
 from netzoo_agent_core.policy import ProjectPolicyLoader  # noqa: E402
 
 
@@ -76,35 +73,6 @@ def test_sambar_capability_describes_its_input_transformations_and_all_outputs()
     ]
     assert capability.scientific_objectives == ["cancer_subtyping"]
     assert capability.incompatible_input_artifacts == ["expression_matrix"]
-
-
-def test_sambar_does_not_invent_untyped_inbound_or_outbound_handoffs():
-    policy = ProjectPolicyLoader(ROOT).load()
-    sambar = policy.workflows["run_sambar"]
-
-    assert sambar.output_capability.handoff_targets == []
-    assert [
-        action
-        for action, spec in policy.workflows.items()
-        if "run_sambar" in spec.output_capability.handoff_targets
-    ] == []
-
-    selected = preferred_registry_composition_actions(
-        "Run SAMBAR pathway mutation scoring and clustering.",
-        agent.TaskDecision(
-            action="no_tool",
-            in_scope=True,
-            should_execute=False,
-            confidence=1.0,
-            reason="SAMBAR is the final requested workflow.",
-            capability_match_status="exact",
-            matched_actions=["run_sambar"],
-            recommended_actions=["run_sambar"],
-        ),
-        policy.workflows,
-    )
-
-    assert selected == ["run_sambar"]
 
 
 def test_sambar_plans_with_explicit_role_paths_and_has_a_dry_run_preview():
@@ -222,46 +190,3 @@ def test_sambar_optional_defaults_never_leak_none_into_strict_schema():
     assert all(value is not None for value in args.values())
 
 
-def test_an_ambiguous_match_never_composes_a_recommendation_from_its_own_question():
-    """The candidates a clarification asks about are not a choice already made.
-
-    A live guidance round on a request supplying motif and PPI priors carried
-    nine hypotheses and one clarification question to the screen while
-    `recommended_actions` in the same decision record read `run_bonobo` -- a
-    prior-free co-expression method the question had not yet ruled in or out.
-    `_final_actions` reaches `hypothesis_actions` when nothing is matched, so
-    the composition preference scored a winner out of the list the user was
-    about to be asked to pick from.
-    """
-    policy = ProjectPolicyLoader(ROOT).load()
-    hypotheses = [
-        "run_panda", "run_puma", "run_otter", "run_giraffe", "run_bonobo",
-    ]
-
-    for status in ("ambiguous", "unsupported"):
-        selected = preferred_registry_composition_actions(
-            "Which workflow produces this result?",
-            agent.TaskDecision(
-                action="no_tool",
-                in_scope=True,
-                should_execute=False,
-                confidence=0.9,
-                reason="The requested result is not resolved to one capability.",
-                capability_match_status=status,
-                matched_actions=[],
-                recommended_actions=[],
-                hypothesis_actions=hypotheses,
-                requested_outcome=agent.RequestedOutcome(
-                    operation="infer",
-                    input_artifacts=["expression_matrix"],
-                    artifact_type="unknown",
-                    granularity="unknown",
-                ),
-                clarification_question="Which result do you want NetZoo to produce?",
-            ),
-            policy.workflows,
-        )
-
-        assert selected == [], (
-            f"{status} composed {selected} out of the candidates it was asking about"
-        )

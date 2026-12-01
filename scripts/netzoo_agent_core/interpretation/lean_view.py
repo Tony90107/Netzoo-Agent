@@ -25,6 +25,8 @@ def lean_view(core, reply) -> dict | None:
         return None
     if core.kind == "EXPLAIN":
         return reply(text, "lean_explain")
+    if core.kind == "UNCHECKED":  # repair 4.1: the call failed twice; nothing was chosen or run
+        return reply(text, "unchecked")
     if core.kind == "DECLINE":  # a verified refusal (R2, R3, R5); core_view answers the model's own
         return reply(core.declined[0].line if core.declined else text, DECLINE_KIND)
     question = (found.get("question") or "").strip()

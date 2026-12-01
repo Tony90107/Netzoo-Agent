@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import re
 
-from workflow_registry import ACTION_DEFINITIONS, registered_actions_for_family
 
 from ..contracts import PROSE_PATH_TERMINATORS, PreferenceProposal, _ui_text
-from ..routing import CONTEXT7_LIBRARY_ALIASES, _extract_named_path, is_workflow_information_request
+from ..routing import CONTEXT7_LIBRARY_ALIASES, _extract_named_path
 from ..routing.discovery import _extract_explicit_role_path
 from ..routing.role_paths import _alias_pattern, _parenthesized_role_path
-from ..routing.path_tokens import output_directory, tenx_directories, without_path_tokens
+from ..routing.path_tokens import output_directory, tenx_directories
 
 __all__: list[str] = []
 
@@ -132,41 +131,6 @@ def _mentions_unspecified_data_directory(task: str) -> bool:
         task,
     )
     return path_like is None
-
-
-def _needs_lioness_mode_choice(task: str) -> bool:
-    """Return True when an execution request names only a workflow family."""
-    normalized = without_path_tokens(task).casefold()  # a folder is not a name (Log 191)
-    if "lioness" not in normalized:
-        return False
-    if is_workflow_information_request(task):
-        return False
-    if not re.search(
-        r"(run|execute|trial|test|demo|試跑|執行|跑|跑一次|測試|示範|分析)",
-        normalized,
-        flags=re.IGNORECASE,
-    ):
-        return False
-    comparable = normalized.replace("-", " ")
-    return not any(
-        ACTION_DEFINITIONS[action].workflow.casefold().replace("-", " ") in comparable
-        for action in registered_actions_for_family("lioness")
-    )
-
-
-def is_versioned_documentation_request(task: str) -> bool:
-    """Use retrieval only when current/version-specific documentation is material."""
-    return bool(
-        re.search(
-            r"(latest|current|version|release|compatib|deprecated|changelog|"
-            r"cli\s+(?:flag|option|argument)|install|upgrade|troubleshoot|"
-            r"\bapi\b|documentation|docs|context7|[-–][A-Za-z]\b|"
-            r"最新版|目前|版本|相容|棄用|安裝|升級|錯誤排除|文件|"
-            r"參數(?:變更|更新))",
-            task,
-            flags=re.IGNORECASE,
-        )
-    )
 
 
 def documentation_library_for_task(task: str) -> str | None:

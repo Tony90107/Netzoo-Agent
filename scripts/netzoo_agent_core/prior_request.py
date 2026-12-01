@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from .contracts.outcomes import SemanticInterpretation
 
 __all__ = [
-    "PRIOR_CONSUMERS", "SPONGE_DEFAULTS", "SPONGE_MOTIFS_JASPAR2026", "prior_decision", "prior_requested",
+    "PRIOR_CONSUMERS", "SPONGE_DEFAULTS", "SPONGE_MOTIFS_JASPAR2026", "prior_requested",
     "requested_tf_names", "sponge_blockers", "sponge_cost_note", "sponge_plan_lines",
 ]
 
@@ -202,13 +202,6 @@ def _window(task: str) -> tuple[int | None, int | None]:
 def _output_dir(task: str) -> str | None:
     found = re.search(r"\boutput_dir\s*=\s*(\S+)", task, re.I)
     return found.group(1).rstrip(".,;:)") if found else output_directory(task)  # any folder, not only /, data/ (2026-11-10)
-
-
-def prior_decision(task: str, interpretation: SemanticInterpretation | None = None) -> TaskDecision | None:
-    """build_priors for this request, or None when it is not one."""
-    if not prior_requested(task, interpretation):
-        return None
-    return build_prior_decision(task, chained_action(task))
 
 
 def build_prior_decision(task: str, then_action: str | None) -> TaskDecision:

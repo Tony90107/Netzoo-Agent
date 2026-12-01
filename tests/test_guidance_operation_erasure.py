@@ -12,8 +12,6 @@ from netzoo_agent_core.contracts.outcomes import (  # noqa: E402
     OutcomeHypothesis,
     RequestedOutcome,
 )
-from netzoo_agent_core.graph.condition_recommender import condition_options  # noqa: E402
-from netzoo_agent_core.routing.outcome_matching import match_semantic_request  # noqa: E402
 
 TASK = (
     "I want one cohort-level gene co-expression network from my expression matrix, "
@@ -36,16 +34,3 @@ def _batch_request() -> OutcomeHypothesis:
     )
 
 
-def test_guidance_keeps_cobra_among_the_candidates():
-    match = match_semantic_request(TASK, [_batch_request()], request_mode="guidance")
-
-    assert match.status == "ambiguous"
-    assert set(match.hypothesis_actions) == {"run_cobra", "run_lioness_coexpression"}
-    offered = {option.condition for option in condition_options(list(match.hypothesis_actions))}
-    assert {"covariates:yes", "covariates:no"} <= offered
-
-
-def test_execute_mode_still_reads_the_operation():
-    match = match_semantic_request(TASK, [_batch_request()], request_mode="execute")
-
-    assert match.matched_actions == ["run_lioness_coexpression"]

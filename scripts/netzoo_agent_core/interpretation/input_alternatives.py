@@ -37,14 +37,12 @@ from workflow_registry import OUTPUT_CAPABILITIES, RUN_ACTIONS
 
 from ..reply_cards.method_notes import INPUT_ARTIFACTS, SHORT_INPUT_LABELS, input_fields, missing_input_labels
 from ..routing.capability_compatibility import input_availability
-from .inspected_answers import above_closing
 from .outside_steps import outside_steps
 from .data_plan import KIND_FIELDS
 from .request_integrity import regulatory_role_mentions
 
 __all__ = [
-    "InputAlternative", "alternative_phrases", "asks_for_data", "input_alternative", "render_input_alternative",
-    "with_input_alternative", "with_input_alternative_reply",
+    "InputAlternative", "alternative_phrases", "asks_for_data", "input_alternative",
 ]
 
 _NETWORKS = frozenset({
@@ -93,13 +91,12 @@ class InputAlternative:
 
 
 def _present(task: str, decision) -> frozenset[str]:
-    from .applicability import merge_inputs
 
     present = set(input_availability(task).present)
     for item in decision.outcome_hypotheses:
         present.update(value for value in item.outcome.input_artifacts if value != "unknown")
     # Log 380: kinds the data-facts call read are decided by that reading.
-    return merge_inputs(present, decision.data_facts) if decision.data_facts else frozenset(present)
+    return frozenset(present)
 
 
 def _runs_on(action: str, present: frozenset[str], task: str) -> bool:
@@ -171,7 +168,7 @@ def input_alternative(decision, task: str, *, ask: bool = True) -> InputAlternat
         (action, tuple(SHORT_INPUT_LABELS[field] for field in input_fields(action)[0]), False)
         for action in candidates
     )
-    plan = getattr(decision, "data_plan", None)
+    plan = None
     planned = {SHORT_INPUT_LABELS[field]: kind for kind, fields in KIND_FIELDS.items() for field in fields}
 
     def askable(label: str) -> bool:
@@ -246,41 +243,6 @@ def alternative_phrases(found: InputAlternative, policy) -> dict[str, str]:
     }
 
 
-def render_input_alternative(found: InputAlternative, policy) -> str:
-    def name(action):
-        return policy.workflows[action].workflow if action in policy.workflows else action
-
-    ruled_out = set(found.ruled_out)
-    groups: dict[tuple[tuple[str, ...], bool], list[str]] = {}
-    for action, labels, judged in found.lacking:
-        # Log 380: what the request rules out is said once below, not as "also needs".
-        kept = tuple(label for label in labels if label not in ruled_out)
-        if kept:
-            groups.setdefault((kept, judged), []).append(name(action))
-    needs = "; ".join(
-        f"{_join(names)} {'also ' if judged else ''}{'needs' if len(names) == 1 else 'need'} "
-        + _join([_article(label) if judged else label for label in labels])
-        for (labels, judged), names in groups.items()
-    )
-    parts = [f"**What your data allows.** Your request names {_join(found.stated)}." if found.stated
-             else "**What your data allows.**"]
-    if needs:
-        parts.append(f"{needs}.")
-    if found.ruled_out:
-        users = _join([name(action) for action, labels, _ in found.lacking if ruled_out & set(labels)])
-        said = f' ("{found.ruled_out_quote}")' if found.ruled_out_quote else ""
-        parts.append(f"{users} {'needs' if ' and ' not in users else 'need'} "
-                     f"{_join([_article(label) for label in found.ruled_out])}, which you said you do not have{said}.")
-    data = _join(found.stated) if found.stated else "the data you describe"
-    if found.alternatives:
-        parts.append(f"With {data} alone, {alternative_names(policy, found)} builds {_result(found)} instead.")
-    # Without an alternative nothing is claimed about "every registered workflow":
-    # that would rest on routing's reading of the result (Log 380 dev, s18 T5).
-    if found.asked:
-        parts.append(f"Do you also have {_join([_article(label) for label in found.asked])}?")
-    return " ".join(parts)
-
-
 def asks_for_data(state, task: str) -> bool:
     """False when the request asks only for conclusions no registered workflow supports (Log 381).
 
@@ -295,26 +257,3 @@ def asks_for_data(state, task: str) -> bool:
     return not (gap_claims(purpose) and question_claim(purpose) is None)
 
 
-def with_input_alternative(text: str, decision, task: str, policy, *, ask: bool = True) -> str:
-    """Add the paragraph above the reply's closing line, when it applies."""
-    found = input_alternative(decision, task, ask=ask)
-    if found is None or not text:
-        return text
-    return above_closing(text, render_input_alternative(found, policy))
-
-
-def with_input_alternative_reply(result: dict, state, policy, reply) -> dict:
-    """`respond()`'s last step: the same reply, with the paragraph when it applies."""
-    from ..contracts import TaskDecision
-    from ..llm import latest_user_task
-
-    decision = TaskDecision.model_validate(state["decision"])
-    # Log 381: with a data-facts reading, the per-reading reply (Log 248) gets the
-    # paragraph too (Log 380 G1: PANDA and OTTER with the priors unstated, never asked).
-    kinds = _REPLY_KINDS | ({"hypothesis_routes"} if decision.data_facts else set())
-    if policy is None or result.get("reply_kind") not in kinds:
-        return result
-    task = latest_user_task(state["messages"])
-    text = str(result["messages"][-1].content)
-    updated = with_input_alternative(text, decision, task, policy, ask=asks_for_data(state, task))
-    return result if updated == text else reply(updated, result["reply_kind"])

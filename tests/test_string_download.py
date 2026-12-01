@@ -5,7 +5,6 @@ from __future__ import annotations
 import gzip
 from pathlib import Path
 from subprocess import CompletedProcess
-from types import SimpleNamespace
 
 from netzoo_agent_core import settings
 from netzoo_agent_core.cli.clarification import (
@@ -13,12 +12,10 @@ from netzoo_agent_core.cli.clarification import (
     clarification_prompt,
     parse_clarification_assignments,
 )
-from netzoo_agent_core.contracts import OutcomeEvidence, OutcomeHypothesis, RequestedOutcome
-from netzoo_agent_core.contracts import LLMUsage
+from netzoo_agent_core.contracts import OutcomeHypothesis, RequestedOutcome
 from netzoo_agent_core.contracts.outcomes import SemanticInterpretation
 from netzoo_agent_core.evaluation import evaluate_workflow_plan
 from netzoo_agent_core.planning import build_workflow_plan
-from netzoo_agent_core.routing.capability import reconcile_request_mode
 from netzoo_agent_core.string_download import (
     continued_string_download_decision,
     download_string,
@@ -37,105 +34,6 @@ def _interpretation(operation: str = "acquire", mode: str = "execute") -> Semant
             confidence=0.9,
         )],
     )
-
-
-def test_string_acquisition_routes_by_semantic_operation() -> None:
-    task = "我想要下載gene regulatory network (string)"
-    decision = string_download_decision(task, _interpretation())
-    assert decision is not None
-    assert decision.action == "download_string"
-    assert decision.taxon is None
-    assert decision.string_network_type == "regulatory"
-    recovered = string_download_decision(task, _interpretation("infer"))
-    assert recovered is not None and recovered.action == "download_string"
-    assert recovered.requested_outcome.operation == "acquire"
-    assert string_download_decision(task, _interpretation(mode="guidance")) is None
-    assert string_download_decision("download a regulatory network", _interpretation()) is None
-    assert string_download_decision("Download STRING protein sequences", _interpretation()) is None
-    assert string_download_decision("下載 STRING 物種清單", _interpretation()) is None
-    assert string_download_decision("How do I download a STRING network?", _interpretation()) is None
-    assert string_download_decision("I do not want to download a STRING network", _interpretation()) is None
-    assert reconcile_request_mode("How do I download a STRING network?", "guidance") == "guidance"
-
-
-def test_graph_selects_string_acquisition_before_scientific_workflow_match(monkeypatch) -> None:
-    from netzoo_agent_core.graph import router_invocation
-    from netzoo_agent_core.policy import ProjectPolicyLoader
-    from netzoo_agent_core.tracing import NullTraceRecorder
-
-    def semantic(_context, _state, _task, usage):
-        return _interpretation(), usage, [], None, frozenset()
-
-    monkeypatch.setattr(router_invocation, "_invoke_semantic_interpreter", semantic)
-    context = SimpleNamespace(
-        task_token_budget=20_000,
-        project_policy=ProjectPolicyLoader(settings.PROJECT_ROOT).load(),
-        recorder=NullTraceRecorder(),
-    )
-    result = router_invocation.invoke_router(
-        context, {"token_usage": LLMUsage().model_dump()},
-        "我想要下載gene regulatory network (string)",
-    )
-    assert result.decision.action == "download_string"
-    assert result.decision.matched_actions == ["download_string"]
-    assert result.decision.should_execute
-
-    monkeypatch.setattr(router_invocation, "_invoke_semantic_interpreter",
-                        lambda _context, _state, _task, usage: (
-                            _interpretation("infer"), usage, [], None, frozenset(),
-                        ))
-    recovered = router_invocation.invoke_router(
-        context, {"token_usage": LLMUsage().model_dump()},
-        "我想要下載gene regulatory network (string)",
-    )
-    assert recovered.decision.action == "download_string"
-    assert recovered.decision.requested_outcome.operation == "acquire"
-
-
-def test_router_recovers_live_acquisition_reading_and_asks_missing_details(monkeypatch) -> None:
-    from netzoo_agent_core.graph import router_invocation
-    from netzoo_agent_core.policy import ProjectPolicyLoader
-    from netzoo_agent_core.tracing import NullTraceRecorder
-
-    task = "我要下載 STRING 網路"
-    live_reading = SemanticInterpretation(
-        request_mode="guidance",
-        semantic_goal="Download STRING network data",
-        outcome_hypotheses=[OutcomeHypothesis(
-            outcome=RequestedOutcome(
-                operation="acquire", artifact_type="unknown",
-                granularity="not_applicable",
-            ),
-            confidence=1.0,
-            evidence=[OutcomeEvidence(
-                dimension="operation", source="explicit", value="acquire",
-                text_span=task,
-                rationale="The user wants to download existing data.",
-            )],
-        )],
-    )
-
-    monkeypatch.setattr(
-        router_invocation, "_invoke_semantic_interpreter",
-        lambda _context, _state, _task, usage: (
-            live_reading, usage, [], None, frozenset(),
-        ),
-    )
-    context = SimpleNamespace(
-        task_token_budget=20_000,
-        project_policy=ProjectPolicyLoader(settings.PROJECT_ROOT).load(),
-        recorder=NullTraceRecorder(),
-    )
-
-    result = router_invocation.invoke_router(
-        context, {"token_usage": LLMUsage().model_dump()}, task,
-    )
-
-    assert result.decision.action == "download_string"
-    assert result.decision.requested_outcome.operation == "acquire"
-    plan = build_workflow_plan(result.decision, task)
-    assert plan.status == "needs_input"
-    assert plan.missing_inputs == ["taxon", "string_network_type"]
 
 
 def test_species_and_network_clarification_returns_to_same_download() -> None:

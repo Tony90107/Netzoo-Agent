@@ -3,13 +3,9 @@
 from __future__ import annotations
 
 __all__ = [
-    "primary_outcome",
-    "artifact_noun",
     "clip",
-    "input_phrase",
     "join_names",
     "quote",
-    "result_phrase",
     "workflow_name",
 ]
 
@@ -33,33 +29,11 @@ _NOUNS = {
     "validation_report": "input validation report",
 }
 _SCALES = {"aggregate": "cohort-level", "sample_specific": "per-sample"}
-_INPUTS = {
-    "expression_matrix": "expression data",
-    "coexpression_network": "a co-expression matrix",
-    "regulatory_network": "an existing network",
-    "mutation_matrix": "mutation data",
-    "measurement_dataset": "measurement data",
-    "motif_prior": "a motif prior",
-    "ppi_prior": "a PPI network",
-    "mirna_prior": "a miRNA prior",
-}
 _REGULATORS = {
     ("tf",): "TF-gene",
     ("mirna",): "miRNA-gene",
     ("mirna", "tf"): "TF/miRNA-gene",
 }
-
-
-def primary_outcome(decision):
-    """The request's typed outcome: the routed primary, else its only reading."""
-    if decision.requested_outcome is not None:
-        return decision.requested_outcome
-    readings = decision.outcome_hypotheses
-    return readings[0].outcome if len(readings) == 1 else None
-
-
-def artifact_noun(artifact: str) -> str:
-    return _NOUNS.get(artifact, artifact.replace("_", " "))
 
 
 def clip(text: str, limit: int) -> str:
@@ -87,24 +61,3 @@ def join_names(names: list[str], word: str = "or") -> str:
     return ", ".join(names[:-1]) + f" {word} " + names[-1]
 
 
-def result_phrase(outcome, *, article: bool = True) -> str:
-    """`a cohort-level TF-gene regulatory network`, from the typed outcome only."""
-    if outcome is None or outcome.artifact_type == "unknown":
-        return "the requested result"
-    parts = []
-    if scale := _SCALES.get(outcome.granularity):
-        parts.append(scale)
-    if outcome.artifact_type in {"regulatory_network", "signed_regulatory_effect_network",
-                                 "regulatory_network_and_tf_activity"}:
-        if regulators := _REGULATORS.get(tuple(sorted(set(outcome.regulator_types) - {"unknown"}))):
-            parts.append(regulators)
-    parts.append(_NOUNS.get(outcome.artifact_type, outcome.artifact_type.replace("_", " ")))
-    phrase = " ".join(parts)
-    if not article:
-        return phrase
-    return ("an " if phrase[:1] in "aeiou" else "a ") + phrase
-
-
-def input_phrase(artifacts) -> str:
-    labels = [_INPUTS[item] for item in dict.fromkeys(artifacts) if item in _INPUTS]
-    return join_names(labels, "and")

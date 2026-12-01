@@ -24,19 +24,7 @@ from netzoo_agent_core.graph.continuation_invocation import continue_workflow  #
 from netzoo_agent_core.planning import build_workflow_plan  # noqa: E402
 from netzoo_agent_core.policy import ProjectPolicyLoader  # noqa: E402
 from run_approval import approved  # noqa: E402
-from netzoo_agent_core.routing.capability import validate_task_text  # noqa: E402
 from netzoo_agent_core.routing.method_rejections import unsupported_algorithm_request  # noqa: E402
-
-
-@pytest.mark.parametrize(
-    "task",
-    [
-        "Run PANDA. I do not want differential expression.",
-        "Run PANDA; do not perform mutation calling.",
-    ],
-)
-def test_declined_deliverable_does_not_block_requested_workflow(task):
-    assert validate_task_text(task, "run_panda", matched_actions=["run_panda"]) is None
 
 
 @pytest.mark.parametrize(
@@ -144,7 +132,8 @@ def test_accepted_guidance_card_carries_the_files_the_earlier_request_named():
     continuation = build_workflow_continuation(prompt, context, resolution, task)
     assert continuation is not None
     task, continuation = with_prior_inputs(task, continuation, context)
-    assert "CARRIED_DISCOVERED_FIELD=network_file." in task
+    # found by their words, typed (stage 2): the plan asks the user to confirm them
+    assert set(continuation.carried) == {"network_file", "pathway_file"}
     assert continuation.task == routing_window(task)  # live 2026-11-06: a stale task made it invalid  # read from the words: confirmed, not taken as given
     graph_context = SimpleNamespace(
         project_policy=ProjectPolicyLoader(Path(__file__).parents[1]).load(), recorder=Mock(),
@@ -153,7 +142,10 @@ def test_accepted_guidance_card_carries_the_files_the_earlier_request_named():
         graph_context, {"workflow_continuation": continuation.model_dump(), "run_id": "test"}, task, LLMUsage(),
     )
     assert (invoked.reason_code, invoked.decision.action) == ("workflow_continuation", "run_porcupine")
-    plan = build_workflow_plan(invoked.decision, task)
+    from netzoo_agent_core.contracts.interaction import InputConfirmation
+
+    found = InputConfirmation(approved=False, decision=invoked.decision.model_dump(), carried=continuation.carried)
+    plan = build_workflow_plan(invoked.decision, task, input_confirmation=found.model_dump())
     assert "sample_network_file" not in plan.missing_inputs and "pathway_file" not in plan.missing_inputs
     # An explicit role=path in the earlier request is not repeated as a discovered value.
     explicit = context.model_copy(update={"prior_user_goal": "Which workflow? expression_file=data/e.tsv"})

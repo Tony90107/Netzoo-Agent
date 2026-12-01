@@ -7,7 +7,6 @@ from .cli.clarification import (
     parse_clarification_assignments,
     preference_confirmation_prompt,
     preference_continuation,
-    resolve_clarification,
 )
 from .cli.follow_up import (
     build_follow_up_context,
@@ -22,7 +21,6 @@ __all__ = [
     "_candidate_selection",
     "parse_clarification_assignments",
     "clarification_continuation",
-    "resolve_clarification",
     "clarification_prompt",
     "preference_confirmation_prompt",
     "preference_continuation",

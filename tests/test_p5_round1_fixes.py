@@ -19,10 +19,8 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
 from netzoo_agent_core import session as session_module  # noqa: E402
 from netzoo_agent_core.contracts import AIMessage, TaskDecision, WorkflowPlan  # noqa: E402
-from netzoo_agent_core.contracts.capability_check import CapabilityCheck, CheckedRequirement  # noqa: E402
+from netzoo_agent_core.contracts.capability_check import CheckedRequirement  # noqa: E402
 from netzoo_agent_core.engine.machine import ConversationMachine, Turn  # noqa: E402
-from netzoo_agent_core.interpretation.capability_check import understanding_paragraph  # noqa: E402
-from netzoo_agent_core.interpretation.stated_reasons import stated  # noqa: E402
 
 PAUSED_USAGE = {"input_tokens": 40000, "output_tokens": 2638, "total_tokens": 42638, "budget_tokens": 60000,
                 "budget_exhausted": False, "calls": []}
@@ -92,10 +90,3 @@ def _near_miss_row():
                               kind="result", status="not_available", not_by=["giraffe.no_protein_level"])
 
 
-def test_a_near_miss_the_reading_chose_is_never_said_as_a_reason():
-    """S04 on E: GIRAFFE does give signed effects; the reading cited its 'measured protein level' near miss."""
-    row = _near_miss_row()
-    assert stated(row).not_by == []
-    paragraph = understanding_paragraph(CapabilityCheck(requirements=[row]))
-    assert "does not give it" not in paragraph
-    assert "I couldn't match this to anything a registered NetZoo workflow produces or lets you set." in paragraph

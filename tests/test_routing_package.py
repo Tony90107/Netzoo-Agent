@@ -14,7 +14,6 @@ import netzoo_agent_core.routing as routing  # noqa: E402
 
 
 HISTORICAL_EXPORTS = [
-    "MIN_TOOL_CONFIDENCE",
     "FILE_DISCOVERY_MAX_DEPTH",
     "FILE_DISCOVERY_MAX_VISITED",
     "FILE_DISCOVERY_MAX_RESULTS",
@@ -25,16 +24,8 @@ HISTORICAL_EXPORTS = [
     "CONTEXT7_LIBRARY_ALIASES",
     "WORKFLOW_INFORMATION_PATTERNS",
     "is_workflow_information_request",
-    "is_workflow_selection_request",
-    "infer_goal_capabilities",
-    "infer_advisory_capabilities",
-    "inferred_execution_action",
-    "has_direct_execution_intent",
-    "validate_task_text",
     "normalize_context7_library",
     "enforce_capability_gate",
-    "apply_outcome_match",
-    "match_requested_outcome",
     "guidance_actions_for",
     "_extract_named_path",
     "_score_candidate_file",

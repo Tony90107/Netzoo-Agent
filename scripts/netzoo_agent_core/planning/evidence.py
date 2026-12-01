@@ -8,7 +8,7 @@ from typing import Any
 from workflow_registry import ACTION_DEFINITIONS
 
 from .context import _PlanningContext
-from .found_inputs import confirmation_inputs, named_in_folder, scorpion_cell_table
+from .found_inputs import confirmation_carried, confirmation_inputs, named_in_folder, scorpion_cell_table
 from ..data.bonobo import bonobo_artifact_paths, load_bonobo_inputs
 from ..data.bundles import MULTI_FILE_ACTIONS, discover_bundle_candidates
 from ..data.content_mapping import detect_role_mismatches, infer_input_roles
@@ -385,15 +385,10 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
                         if search_root is None or _offerable(assignment.path, search_root, demo_data)}
     inferred_input_values: set[str] = set()
     explicit_input_values: dict[str, str] = {}
-    selected_fields = set(re.findall(r"SELECTED_FIELD=([a-z_]+)", task, flags=re.IGNORECASE)) | confirmed_selected
+    selected_fields = confirmed_selected
     defaulted_fields = confirmed_defaulted  # 2026-11-28: the session's default output, not the user's
-    carried_discovered_fields = set(
-        re.findall(
-            r"CARRIED_DISCOVERED_FIELD=([a-z_]+)",
-            task,
-            flags=re.IGNORECASE,
-        )
-    )
+    carried_values = confirmation_carried(context)  # repair 4.2: a missing-input answer's found files, as data
+    carried_discovered_fields = set(carried_values)
     for field_name in input_fields:
         labeled = labelled_values.get(field_name)
         parsed = (
@@ -474,7 +469,7 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
     bundle_choice_ids: list[str] = []
     partial_bundle_selected = False
     for field_name in carried_discovered_fields:
-        value = _task_path(task, field_name)
+        value = carried_values.get(field_name) or _task_path(task, field_name)
         if not value:
             continue
         setattr(decision, field_name, value)

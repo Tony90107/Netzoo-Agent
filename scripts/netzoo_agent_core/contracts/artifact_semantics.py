@@ -7,7 +7,6 @@ Unknown fields remain unresolved rather than being silently filled in.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol
 from .repair_scope import Issue
@@ -22,35 +21,6 @@ class OutcomeFields(Protocol):
     regulator_types: list[str]
     target_types: list[str]
     unresolved_dimensions: list[str]
-
-
-#: Operations that ask for an explanation rather than for a result. A request
-#: of this shape produces no artifact, so no capability can satisfy it and
-#: none should be offered.
-NO_RESULT_OPERATIONS = frozenset({"unknown", "explain"})
-
-
-def is_outcome_not_applicable(outcome: OutcomeFields) -> bool:
-    """True when the request asks for no result at all.
-
-    This predicate existed twice -- once in interpretation, once in capability
-    matching -- and the two copies disagreed. Validation accepted `explain`
-    while matching required `unknown`, so a concept question read correctly as
-    `explain` passed validation and then came back from the matcher as
-    `ambiguous`: the reader was asked a clarifying question instead of being
-    answered. One definition is the only thing that keeps the two layers from
-    drifting apart again.
-    """
-    return (
-        outcome.operation in NO_RESULT_OPERATIONS
-        and outcome.artifact_type == "unknown"
-        and outcome.granularity == "not_applicable"
-        and not outcome.input_artifacts
-        and not outcome.entity_types
-        and not outcome.regulator_types
-        and not outcome.target_types
-        and not outcome.unresolved_dimensions
-    )
 
 
 def is_acquisition_without_result_granularity(outcome: OutcomeFields) -> bool:
@@ -197,27 +167,6 @@ def artifact_field_constraints(artifact: str) -> dict:
     return fields
 
 
-def artifacts_supporting_regulatory_roles(
-    roles: Iterable[tuple[str, str]],
-) -> frozenset[str]:
-    """Return ontology artifacts that can carry every witnessed regulator/target role."""
-    role_entities = {
-        entity
-        for regulator, target in roles
-        for entity in (regulator, target)
-        if entity != "unknown"
-    }
-    if not role_entities:
-        return frozenset()
-    return frozenset(
-        artifact
-        for artifact, rule in ARTIFACT_SEMANTICS.items()
-        if artifact != "unknown"
-        and artifact in _REGULATORY_ARTIFACTS
-        and (rule.entities is None or role_entities.issubset(rule.entities))
-    )
-
-
 def outcome_consistency_issues(outcome: OutcomeFields) -> tuple[str, ...]:
     """Reject contradictions without choosing a workflow or resolving unknowns."""
     rule = ARTIFACT_SEMANTICS[outcome.artifact_type]
@@ -261,21 +210,3 @@ def outcome_consistency_issues(outcome: OutcomeFields) -> tuple[str, ...]:
     return tuple(issues)
 
 
-def fields_opened_by_artifact(artifact_type: str) -> frozenset[str]:
-    """The fields an artifact's own ontology constrains.
-
-    Read from `ARTIFACT_SEMANTICS` rather than listed here: when a review is
-    allowed to correct `artifact_type`, the fields the new artifact governs have
-    to move with it or the result is a combination the ontology forbids.
-    """
-    rule = ARTIFACT_SEMANTICS.get(artifact_type)
-    if rule is None:
-        return frozenset()
-    opened = {"artifact_type"}
-    if rule.entities is not None:
-        opened.add("entity_types")
-    if rule.operations is not None:
-        opened.add("operation")
-    if rule.granularities is not None:
-        opened.add("granularity")
-    return frozenset(opened)

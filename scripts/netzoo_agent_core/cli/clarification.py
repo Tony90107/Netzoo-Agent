@@ -5,16 +5,14 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from workflow_registry import ACTION_DEFINITIONS, registered_actions_for_family
+from workflow_registry import ACTION_DEFINITIONS
 
 from ..contracts import (
     ClarificationInputError,
     InputConfirmation,
     InputEvidence,
-    LIONESS_MODE_QUESTION,
     TaskDecision,
     WorkflowPlan,
-    _is_demo_request,
     _ui_text,
 )
 from ..interpretation import INPUT_LABELS
@@ -33,8 +31,8 @@ __all__ = [
     "_candidate_selection",
     "parse_clarification_assignments",
     "clarification_continuation",
-    "bundle_clarification_continuation",
-    "resolve_clarification",
+    "bundle_assignments",
+    "input_choice",
     "clarification_prompt",
     "custom_clarification_prompt",
     "preference_confirmation_prompt",
@@ -69,14 +67,6 @@ def _plan_user_data(plan: WorkflowPlan) -> list[str]:
     return values
 
 
-def _action_for_registered_choice(value: str) -> str | None:
-    normalized = value.casefold()
-    for action in registered_actions_for_family("lioness"):
-        definition = ACTION_DEFINITIONS[action]
-        if definition.workflow.casefold() in normalized or action.casefold() in normalized:
-            return action
-    return None
-
 def parse_clarification_assignments(
     plan: WorkflowPlan,
     answer: str,
@@ -110,98 +100,32 @@ def clarification_continuation(
     plan: WorkflowPlan,
     assignments: dict[str, str],
 ) -> str:
+    """The STRING download's answered species and network type as its continuation text, which the older routing
+    reads (STRING is outside the six packages). Every other plan's answers are typed (`input_choice`,
+    `input_confirmation`; architecture repair 4.2), so their text continuation -- PREVIOUS_ACTION, SELECTED_FIELD,
+    CARRIED_DISCOVERED_FIELD -- went with stage 2 (2026-11-30)."""
     decision = TaskDecision.model_validate(plan.decision)
-    if decision.action == "download_string":
-        species = assignments.get("taxon") or decision.taxon
-        kind = assignments.get("string_network_type") or decision.string_network_type
-        if not species or not kind:
-            raise ClarificationInputError("Provide both a species and a STRING network type.")
-        if kind not in {"functional", "physical", "regulatory"}:
-            raise ClarificationInputError("Choose functional, physical, or regulatory.")
-        return (
-            "PREVIOUS_ACTION=download_string. Download the existing STRING network; "
-            f"taxon={species}; string_network_type={kind}; "
-            f"output_dir={decision.output_dir or 'data/string'}."
-        )
-    if decision.action == "normalize_expression":
-        return _normalization_continuation(decision, assignments)
-    carried = [
-        item
-        for item in plan.evidence
-        if item.status == "discovered" and item.value and item.field not in assignments
-    ]
-    # The files the user already gave stay given: a continuation is a new text, and without them "Run PORCUPINE on
-    # <network> with <gmt>" asked for both again once the output folder was answered (live 2026-11-09 b6).
-    kept = [
-        item
-        for item in plan.evidence
-        if item.status in {"provided", "selected"} and item.value and item.field not in assignments
-    ]
-    selected_fields = [
-        *[f"{item.field} is {item.value}" for item in (*kept, *carried)],
-        *[f"{field_name} is {value}" for field_name, value in assignments.items()],
-    ]
-    selected_markers = " ".join(
-        f"SELECTED_FIELD={field_name}." for field_name in assignments
+    if decision.action != "download_string":
+        raise ValueError(f"{decision.action} answers are typed (input_choice), not continuation text")
+    species = assignments.get("taxon") or decision.taxon
+    kind = assignments.get("string_network_type") or decision.string_network_type
+    if not species or not kind:
+        raise ClarificationInputError("Provide both a species and a STRING network type.")
+    if kind not in {"functional", "physical", "regulatory"}:
+        raise ClarificationInputError("Choose functional, physical, or regulatory.")
+    return (
+        "PREVIOUS_ACTION=download_string. Download the existing STRING network; "
+        f"taxon={species}; string_network_type={kind}; "
+        f"output_dir={decision.output_dir or 'data/string'}."
     )
-    carried_markers = " ".join(
-        f"CARRIED_DISCOVERED_FIELD={item.field}." for item in carried
-    )
-    continuation = (
-        f"PREVIOUS_ACTION={decision.action}. Continue the previous {plan.workflow} task; "
-        "do not treat this as a new task. "
-        "Selected input: " + "; ".join(selected_fields) + ". "
-        f"{selected_markers} {carried_markers}".rstrip()
-    )
-    if plan.workflow_handoff is not None:
-        handoff = plan.workflow_handoff
-        continuation += (
-            f" Preserve the validated {handoff.producer_workflow} downstream handoff to "
-            f"{handoff.consumer_workflow or 'the registered consumer'} "
-            "with the same sample IDs and gene order."
-        )
-    return continuation
-
-def _normalization_continuation(decision: TaskDecision, assignments: dict[str, str]) -> str:
-    """The normalization request again, with the chosen method and every file it already had, as assignments."""
-    method = (assignments.get("normalization_method") or decision.normalization_method or "").strip().lower()
-    candidates = decision.normalization_choice.candidates if decision.normalization_choice else []
-    if method not in (candidates or ["snail", "rle", "tmm", "quantile", "fpkm"]):
-        raise ClarificationInputError("Choose one of: " + ", ".join(candidates or ["snail", "rle", "tmm", "quantile", "fpkm"]) + ".")
-    parts = [f"PREVIOUS_ACTION=normalize_expression. Normalize the expression matrix; normalization_method={method}"]
-    for field_name in ("expression_file", "groups_file", "gene_lengths_file", "output_file"):
-        if value := assignments.get(field_name) or getattr(decision, field_name, None):
-            parts.append(f"{field_name}={value}")
-    parts += [f"then run {ACTION_DEFINITIONS[action].workflow} on it" for action in _later_steps(decision)]
-    return "; ".join(parts) + "." + _settings_text(decision)
 
 
-def _later_steps(decision: TaskDecision) -> list[str]:
-    """The steps the plan carries after this one: its then_action, then later_actions (2026-11-28)."""
-    return list(dict.fromkeys([*([decision.then_action] if decision.then_action else []), *decision.later_actions]))
+def bundle_assignments(plan: WorkflowPlan, answer: str) -> dict[str, str]:
+    """The files of the complete bundle the answer picks (by number, folder or id)."""
+    return dict(_bundle_option(plan, answer)[0])
 
 
-def _settings_text(decision: TaskDecision) -> str:
-    """The run settings the plan already holds, as assignments a continuation carries ("PORCUPINE.n_cores=8;"): this
-    step's own and the ones the request gave its later steps (2026-11-28: the approved confirmation once dropped
-    them, and PORCUPINE ran with its defaults)."""
-    from ..lean.stated_settings import as_assignments
-
-    workflow = ACTION_DEFINITIONS[decision.action].workflow if decision.action in ACTION_DEFINITIONS else None
-    def word(value):
-        return ",".join(map(str, value)) if isinstance(value, list) else value
-
-    # 2026-11-29 (live): text settings too -- SCORPION's group_by=sample was lost after "y", and one network was built
-    # from all cells instead of one per sample.
-    own = {f"{workflow}.{control.name}": word(getattr(decision, control.name, None))
-           for control in (ACTION_DEFINITIONS[decision.action].controls if workflow else ())
-           if control.control_type in ("integer", "number", "boolean", "enum", "string", "string_list")}
-    step = f" CHAIN_STEP={decision.chain_step};" if decision.chain_step else ""
-    return as_assignments({**own, **decision.chain_settings}) + step
-
-
-def bundle_clarification_continuation(plan: WorkflowPlan, answer: str) -> str:
-    """Apply one complete typed bundle atomically to the pending workflow."""
+def _bundle_option(plan: WorkflowPlan, answer: str) -> tuple[dict[str, str], str]:
     cleaned = answer.strip().strip("'\".。")
     option = None
     if cleaned.isdigit():
@@ -230,63 +154,8 @@ def bundle_clarification_continuation(plan: WorkflowPlan, answer: str) -> str:
         raise ClarificationInputError(
             "The selected bundle is incomplete for: " + ", ".join(missing_from_option)
         )
-    return (
-        clarification_continuation(plan, option.inputs)
-        + f" SELECTED_BUNDLE_ID={option.bundle_id}."
-    )
+    return dict(option.inputs), option.bundle_id
 
-def resolve_clarification(plan: WorkflowPlan, answer: str) -> str:
-    """Convert paths or candidate numbers into a canonical continuation request."""
-    missing = [item for item in plan.evidence if item.status == "missing"]
-    mode_evidence = next(
-        (item for item in missing if item.field == "lioness_mode"),
-        None,
-    )
-    if mode_evidence is not None:
-        stripped = answer.strip().strip("'\"")
-        selected = _candidate_selection(mode_evidence, stripped)
-        selected_action = _action_for_registered_choice(selected)
-        if selected_action is None:
-            return (
-                "Continue the previous LIONESS task. The LIONESS base method is still "
-                f"unresolved because the user answered: {answer}. Ask them to choose "
-                "one of the registered LIONESS-compatible workflow options."
-            )
-        workflow_name = ACTION_DEFINITIONS[selected_action].workflow
-        decision = TaskDecision.model_validate(plan.decision)
-        known_fields = []
-        for field_name in (
-            "expression_file",
-            "motif_file",
-            "ppi_file",
-            "mirna_file",
-            "output_file",
-            "lioness_output",
-        ):
-            value = getattr(decision, field_name, None)
-            if value:
-                known_fields.append(f"{field_name} is {value}")
-        demo_instruction = " as a demo/test" if _is_demo_request(plan.objective) else ""
-        continuation = (
-            f"PREVIOUS_ACTION={selected_action}. Continue the previous LIONESS task; "
-            f"run {workflow_name}{demo_instruction}. "
-            "Do not treat this mode selection as a new conceptual question."
-        )
-        if known_fields:
-            continuation += " Confirmed inputs: " + "; ".join(known_fields) + "."
-        return continuation
-
-    unresolved = [item for item in missing if item.field != "lioness_mode"]
-    if len(unresolved) != 1:
-        raise ClarificationInputError(
-            "Please answer the current missing input in the interactive wizard."
-        )
-    assignments = parse_clarification_assignments(
-        plan,
-        answer,
-        target_field=unresolved[0].field,
-    )
-    return clarification_continuation(plan, assignments)
 
 def _render_clarification_prompt(
     plan: WorkflowPlan,
@@ -294,21 +163,6 @@ def _render_clarification_prompt(
     *,
     custom: bool = False,
 ) -> str:
-    mode_evidence = next(
-        (
-            item
-            for item in plan.evidence
-            if item.status == "missing" and item.field == "lioness_mode"
-        ),
-        None,
-    )
-    if mode_evidence is not None:
-        lines = [_ui_text(LIONESS_MODE_QUESTION)]
-        for index, candidate in enumerate(mode_evidence.candidates, 1):
-            lines.append(f"{index}. {candidate}")
-        lines.append(_ui_text("Selection > "))
-        return "\n".join(lines)
-
     if plan.input_bundle_options and not custom:
         lines = [
             _ui_text(
@@ -483,3 +337,37 @@ def input_confirmation(plan: WorkflowPlan, answer: str, *, approved: bool) -> In
         decision = decision.model_copy(update={"taxon": answered_taxon})
     return InputConfirmation(approved=False, decision=decision.model_dump(), inputs=corrected,
                              provided={name: value for name, value in provided.items() if name not in corrected})
+
+
+def input_choice(plan: WorkflowPlan, assignments: dict[str, str]) -> InputConfirmation:
+    """What the user chose for the inputs a plan still missed -- candidate numbers, paths or a complete bundle -- as
+    data (architecture repair 4.2, 2026-11-30). Before, it became "PREVIOUS_ACTION=... Selected input: f is v.
+    SELECTED_FIELD=f. CARRIED_DISCOVERED_FIELD=g.", which sent the turn to the older routing path (a model call) and
+    had the planner re-read the files from the words. Now the plan's own decision carries on: the chosen files are
+    the user's, the ones they gave before stay theirs, and the ones the agent found are still to be confirmed.
+    """
+    from ..settings import INPUT_ROLE_FIELDS, OUTPUT_ROLE_FIELDS
+
+    decision = TaskDecision.model_validate(plan.decision)
+    if "normalization_method" in assignments:  # a normalization's method question (the choice it offered)
+        method = assignments["normalization_method"].strip().lower()
+        allowed = (decision.normalization_choice.candidates if decision.normalization_choice else []) or [
+            "snail", "rle", "tmm", "quantile", "fpkm"]
+        if method not in allowed:
+            raise ClarificationInputError("Choose one of: " + ", ".join(allowed) + ".")
+        assignments = {**assignments, "normalization_method": method}
+    chosen = {name: value for name, value in assignments.items() if name in INPUT_ROLE_FIELDS}
+    settings = {name: value for name, value in assignments.items()
+                if name not in INPUT_ROLE_FIELDS and name in TaskDecision.model_fields}
+    if settings:
+        decision = TaskDecision.model_validate({**decision.model_dump(), **settings})
+    others = [item for item in plan.evidence if item.value and item.field not in assignments]
+    kept = [item for item in others if item.field in INPUT_ROLE_FIELDS and item.status in {"provided", "selected"}]
+    return InputConfirmation(
+        approved=True, decision=decision.model_dump(),
+        inputs={**{item.field: str(item.value) for item in kept}, **chosen},
+        selected=[*chosen, *(item.field for item in kept if item.status == "selected")],
+        provided={**{item.field: str(item.value) for item in others if item.status == "provided"},
+                  **{name: value for name, value in settings.items() if name in OUTPUT_ROLE_FIELDS}},
+        carried={item.field: str(item.value) for item in others
+                 if item.field in INPUT_ROLE_FIELDS and item.status == "discovered"})

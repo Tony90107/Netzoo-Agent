@@ -12,35 +12,15 @@ workflow produces in its own registry words. The call is never changed and nothi
 
 from __future__ import annotations
 
-import re
 
-__all__ = ["CONFIRMED_CHOICE", "MAIN_WORKFLOWS", "is_main", "nearest_line", "reading_links"]
+__all__ = [ "MAIN_WORKFLOWS", "is_main", "nearest_line",]
 
 MAIN_WORKFLOWS = ("PANDA", "SCORPION", "PORCUPINE")  # plus every LIONESS-X
-# repeat-questions-2026-11-18: the task a picked option becomes (`engine.choices.confirmed_outcome_task`). The user
-# chose that workflow, so the turn is a choice, not a new request: no capability check, study purpose or Jev read of
-# the marker text (3 of 4 recorded such turns asked "Did you mean X's result?" right after the user picked X).
-CONFIRMED_CHOICE = "CONFIRMED_OUTCOME_ACTION="
 MAX_NAMED = 3
 
 
 def is_main(workflow: str) -> bool:
     return workflow in MAIN_WORKFLOWS or workflow.startswith("LIONESS-")
-
-
-def reading_links(proposal) -> dict[str, list[str]]:
-    """{asked sentence: sheet entries the reading linked it to}, from the proposal's sentence readings."""
-    links: dict[str, list[str]] = {}
-    data = proposal.model_dump() if hasattr(proposal, "model_dump") else dict(proposal or {})
-    for key, value in data.items():
-        if not re.fullmatch(r"s\d+", key) or not isinstance(value, dict):
-            continue
-        for ask in value.get("asks") or []:
-            entries = [entry for entry in ask.get("delivered_by") or [] if entry]
-            if ask.get("quote") and entries:
-                links.setdefault(ask["quote"], [])
-                links[ask["quote"]] += [entry for entry in entries if entry not in links[ask["quote"]]]
-    return links
 
 
 def _workflow(entry_key: str) -> str | None:
@@ -84,7 +64,7 @@ def _data_main(decision) -> list[str]:
     """Main workflows that take the kind of data the request describes (the reading's input types)."""
     from workflow_registry import OUTPUT_CAPABILITIES, workflow_name
 
-    stated = {*decision.guidance_input_artifacts,
+    stated = {*(),
               *(artifact for hypothesis in decision.outcome_hypotheses for artifact in hypothesis.outcome.input_artifacts)}
     stated -= {"unknown"}
     if not stated:
@@ -98,7 +78,7 @@ def nearest_line(decision) -> str:
     """The nearest-main-workflow sentence for a refusal's reply, or "" when code finds none."""
     if decision is None:
         return ""
-    linked = _linked_main(decision.capability_check)
+    linked = _linked_main(None)
     if linked:
         named = "; ".join(f"**{name}**{_gives(name)}" for name in linked)
         return (f"Nearest of NetZoo's main workflows: {named}. Your words were first linked to "

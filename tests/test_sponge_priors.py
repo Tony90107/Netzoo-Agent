@@ -18,9 +18,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from netzoo_agent_core.execution_sponge import sponge_input_errors, validate_sponge_output  # noqa: E402
 from netzoo_agent_core.interpretation.ruled_out import route_available  # noqa: E402
 from netzoo_agent_core.prior_request import (  # noqa: E402
-    PRIOR_CONSUMERS, SPONGE_MOTIFS_JASPAR2026, prior_decision, prior_requested, requested_tf_names,
+    PRIOR_CONSUMERS, SPONGE_MOTIFS_JASPAR2026, prior_requested, requested_tf_names,
     sponge_plan_lines,
 )
+from decision_fixtures import prior_decision  # noqa: E402
 from netzoo_agent_core.routing.authorization import action_operation_kind  # noqa: E402
 from workflow_registry import PREPARATION_ACTIONS  # noqa: E402
 
@@ -123,16 +124,3 @@ def test_the_dry_run_shows_the_settings_and_the_download():
     assert "for each of the 2 TFs" in text and "human" in text
 
 
-def test_a_sponge_request_is_routed_before_the_semantic_reading(monkeypatch):
-    import netzoo_agent_core.graph.router_invocation as router
-
-    def fail(*args, **kwargs):
-        raise AssertionError("the semantic interpreter must not be asked")
-    monkeypatch.setattr(router, "_invoke_semantic_interpreter", fail)
-    state = {"method_comparison": None, "workflow_continuation": None}
-    monkeypatch.setattr(router, "_current_usage", lambda context, state: None)
-    task = ("Build the motif and PPI priors with SPONGE for the TF MYC, write them to output_dir=tmp/p, "
-            "then run PANDA with expression_file=data/expr.tsv.")
-    result = router._route_request(SimpleNamespace(), state, task)
-    assert result.decision.action == "build_priors" and result.reason_code == "sponge_priors"
-    assert result.decision.then_action == "run_panda" and result.decision.output_dir == "tmp/p"

@@ -50,7 +50,7 @@ def options_line(decision) -> str:
     "Take", not "can run": a workflow may also need priors the request does not mention (PANDA's motif and PPI)."""
     if decision is None:
         return ""
-    stated = {*decision.guidance_input_artifacts,
+    stated = {*(),
               *(artifact for hypothesis in decision.outcome_hypotheses for artifact in hypothesis.outcome.input_artifacts)}
     stated -= {"unknown"}
     names = [workflow_name(action) for action, capability in OUTPUT_CAPABILITIES.items()

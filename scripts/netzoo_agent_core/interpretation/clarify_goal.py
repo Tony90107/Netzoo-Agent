@@ -13,7 +13,6 @@ import re
 from workflow_registry import ACTION_DEFINITIONS
 
 from ..capability_sheet import produced_text
-from ..method_names import workflows_in
 
 __all__ = ["CLARIFY_KIND", "clarify_result", "clarify_reply", "named_comparison"]
 

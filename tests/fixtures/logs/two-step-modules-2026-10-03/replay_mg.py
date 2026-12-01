@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests")]
 import evaluate_routing  # noqa: E402
-from evaluate_routing import ProjectPolicyLoader, RoutingScenario, evaluate  # noqa: E402
+from netzoo_agent_core.policy import ProjectPolicyLoader, RoutingScenario, evaluate  # noqa: E402
 from netzoo_agent_core.cli import terminal_cards  # noqa: E402
 from netzoo_agent_core.cli.follow_up import build_next_turn_prompt  # noqa: E402
 from netzoo_agent_core.contracts import HumanMessage, WorkflowPlan  # noqa: E402

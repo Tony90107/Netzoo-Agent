@@ -7,15 +7,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
-from netzoo_agent_core.contracts import AIMessage, HumanMessage, TaskDecision  # noqa: E402
 from netzoo_agent_core.contracts.capability_check import CapabilityCheck, CheckedRequirement  # noqa: E402
 from netzoo_agent_core.contracts.core_decision import CoreDecision, FactQuestion  # noqa: E402
 from netzoo_agent_core.contracts.task_state import PendingQuestion, TaskFact, TaskState  # noqa: E402
 from netzoo_agent_core.engine.task_updates import bind_answers, opened_goal, unanswered_reply  # noqa: E402
-from netzoo_agent_core.interpretation.core_decision import with_core  # noqa: E402
-from netzoo_agent_core.interpretation.task_answers import (  # noqa: E402
-    EXHAUSTED_NOTE, answered_check, clarification_rounds,
-)
+from netzoo_agent_core.interpretation.task_answers import EXHAUSTED_NOTE, clarification_rounds  # noqa: E402
 
 UNSURE = "I can't tell whether those are somatic calls or germline variants"
 
@@ -102,26 +98,6 @@ def _known(value: str) -> TaskState:
                                  answer_quote=f"They are {value}.", turn=1)])
 
 
-def test_an_answered_wait_is_settled_by_its_own_outcome_never_asked_again():
-    check = answered_check(_waiting(UNSURE), _known("somatic"))
-    (row,) = check.results()
-    assert (row.status, row.delivered_by, check.needed_facts()) == ("available", ["sambar.subtypes"], [])
-    check = answered_check(_waiting(UNSURE), _known("germline").model_dump(mode="json"))
-    (row,) = check.results()
-    assert row.status == "not_available" and check.full_gap
-    assert row.limits == ['You answered "They are germline." to "Are these acquired somatic mutations, or inherited '
-                          'germline variants?": with germline variants, none of the workflows matched to this result '
-                          '(SAMBAR) gives it']
-
-
-def test_a_wait_on_other_words_or_without_the_answer_as_an_outcome_still_waits():
-    other = answered_check(_waiting("the tumour cohort is mixed"), _known("somatic"))
-    assert other.results()[0].status == "needs_fact"
-    unknown = _known("somatic").model_copy(update={"facts": [_known("somatic").facts[0].model_copy(
-        update={"value": "mosaic"})]})
-    assert answered_check(_waiting(UNSURE), unknown).results()[0].status == "needs_fact"
-
-
 def test_a_third_round_is_not_asked():
     ask = CoreDecision(kind="ASK", basis="fact_agent", facts=[FactQuestion(question="Are the calls somatic?")])
     assert "clarification" not in clarification_rounds(ask, _task(rounds=1)).evidence
@@ -129,21 +105,6 @@ def test_a_third_round_is_not_asked():
     assert "clarification" not in clarification_rounds(ask, _task(rounds=2, status="closed")).evidence
     do = CoreDecision(kind="DO", basis="results_given")
     assert "clarification" not in clarification_rounds(do, _task(rounds=5)).evidence
-
-
-def test_an_exhausted_ask_says_so_before_what_is_still_missing():
-    from netzoo_agent_core.interpretation.core_views import core_view
-
-    ask = clarification_rounds(CoreDecision(kind="ASK", basis="fact_agent", workflows=["SAMBAR"], facts=[FactQuestion(
-        question="Are the calls somatic?", user_quote="somatic calls", workflows=["SAMBAR"])]), _task(rounds=2))
-    decision = with_core(TaskDecision(action="no_tool", in_scope=True, should_execute=False, confidence=0.9,
-                                      reason="r"), ask)
-    state = {"decision": decision.model_dump(), "messages": [HumanMessage(content="Run SAMBAR on somatic calls.")]}
-    result = core_view(None, state, lambda content, kind: {"messages": [AIMessage(content=content)],
-                                                           "reply_kind": kind})
-    text = result["messages"][-1].content
-    assert text.startswith(EXHAUSTED_NOTE) and "Are the calls somatic?" in text
-    assert result["reply_kind"] == "ask_facts"
 
 
 def test_a_reply_answering_nothing_is_a_round_restated_below_two_then_exhausted():

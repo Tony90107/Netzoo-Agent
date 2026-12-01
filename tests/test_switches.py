@@ -18,13 +18,11 @@ from netzoo_agent_core.switches import SWITCHES, check_environment, on, snapshot
 
 def test_one_parser_for_every_switch(monkeypatch):
     for word in ("on", "1", "TRUE", "yes", " On "):
-        monkeypatch.setenv("NETZOO_LEAN_DECIDER", word)
-        assert value("NETZOO_LEAN_DECIDER") == "on"
+        monkeypatch.setenv("NETZOO_LEAN_RESULT_CHECK", word)
+        assert value("NETZOO_LEAN_RESULT_CHECK") == "on"
     for word in ("off", "0", "false", "No"):
-        monkeypatch.setenv("NETZOO_JEV_GUARD", word)  # a mode switch takes the same words (before, "1" left it off)
-        assert value("NETZOO_JEV_GUARD") == "off"
-    monkeypatch.setenv("NETZOO_JEV_GUARD", "shadow")
-    assert value("NETZOO_JEV_GUARD") == "shadow" and not on("NETZOO_JEV_GUARD")
+        monkeypatch.setenv("NETZOO_ANSWER_BUTTONS", word)
+        assert value("NETZOO_ANSWER_BUTTONS") == "off" and not on("NETZOO_ANSWER_BUTTONS")
     monkeypatch.setenv("NETZOO_LEAN_SCOPE", "")
     assert value("NETZOO_LEAN_SCOPE") == "six"  # empty, as docker-compose passes an unset one, is the default
     monkeypatch.setenv("NETZOO_GENE_ONLINE_LOOKUP", "disabled")
@@ -43,8 +41,7 @@ def test_a_value_a_switch_does_not_allow_stops_the_start(monkeypatch):
 
 def test_defaults_are_the_shipped_configuration():
     assert all(switch.default in switch.values for switch in SWITCHES.values())
-    shipped_on = ("NETZOO_LEAN_DECIDER", "NETZOO_LEAN_CONDITION_CHECK", "NETZOO_JEV_GUARD", "NETZOO_SETTING_RETYPE",
-                  "NETZOO_GENERAL_BACKGROUND", "NETZOO_NO_REASK", "NETZOO_ANSWER_BUTTONS")
+    shipped_on = ("NETZOO_LEAN_RESULT_CHECK", "NETZOO_LEAN_CONDITION_CHECK", "NETZOO_ANSWER_BUTTONS")
     assert all(SWITCHES[name].default == "on" for name in shipped_on)
     assert SWITCHES["NETZOO_MCP_EXECUTE"].default == "off"  # authority to run stays off unless the user turns it on
     # Tests start from the defaults (conftest), except the two that would reach the network.

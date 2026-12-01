@@ -1,6 +1,6 @@
 """The lean decider in the graph (2026-11-20; user: replace the existing system with this lean version).
 
-With NETZOO_LEAN_DECIDER=on, `classify_task` hands a request to `classify_lean`: one model call and the lean rules
+`classify_task` hands every request to `classify_lean` (the only decision path since repair 4.4): one model call and the lean rules
 (`netzoo_agent_core.lean`), turned into the decision the planner and the reply already read.
 
 - DO: the first step's action. A preparation step first (SPONGE priors, normalization) carries the next analysis
@@ -21,59 +21,29 @@ import re
 import time
 from typing import Any, get_args, get_origin
 
-__all__ = ["LEAN_FLAG", "classify_lean", "lean_applies", "lean_enabled"]
-
-LEAN_FLAG = "NETZOO_LEAN_DECIDER"
-_PREVIOUS_ACTION = "PREVIOUS_ACTION="  # cli/follow_up.py: a recommended workflow the user continues
+__all__ = ["classify_lean"]
 
 
-def lean_enabled() -> bool:
-    from ..switches import on
 
-    return on(LEAN_FLAG)
+def chain_steps(state: dict, user_task: str) -> tuple[list[str], int | None]:
+    """R18: the preparation step a chain offers next, which the user accepted ("continue"), the steps after it and
+    its place in the request's steps -- typed state (`contracts.interaction.ChainNext`) bound to this turn's words; no
+    model reads it again. ([], None) when the turn carries none or one for other words (a stale chain plans nothing).
+    Stage 2 (2026-11-30): before, "CHAIN_NEXT. NEXT_ACTION=x. ... then run Y on it. CHAIN_STEP=2;" text read here by
+    regex; until 4.2 an approved input confirmation came that way too, now `contracts.InputConfirmation`."""
+    from workflow_registry import workflow_name
 
+    from ..contracts.interaction import ChainNext
+    from ..routing_window import routing_window
 
-def lean_applies(state: dict, task: str) -> bool:
-    """The flag is on and the turn is not one only the old path handles (a chain's next step is lean's: R18,
-    `confirmed_steps`). An input confirmation never reaches here: its turn reuses the confirmed plan's decision
-    (graph/confirmed_inputs.py, repair phase 3)."""
-    from ..interpretation.nearest_workflows import CONFIRMED_CHOICE
-
-    if lean_enabled() and confirmed_steps(task):
-        return True
-    return (lean_enabled() and not state.get("workflow_continuation") and not state.get("method_comparison")
-            and CONFIRMED_CHOICE not in task and _PREVIOUS_ACTION not in task)
-
-
-CHAIN_NEXT = "CHAIN_NEXT. NEXT_ACTION="
-_NEXT = re.compile(r"CHAIN_NEXT\. NEXT_ACTION=([a-z_]+)\.")
-_THEN = re.compile(r"\bthen run ([A-Za-z][A-Za-z-]*) on it\b")
-_CHAIN_STEP = re.compile(r"\bCHAIN_STEP=(\d{1,2});")
-
-
-def confirmed_steps(task: str) -> list[str]:
-    """R18: the step a chain offers next, which the user accepted ("continue"), and the steps after it ("then run
-    LIONESS-PANDA on it."), read by code from `follow_up.chain_next_task`'s text; no model reads it again. (Until
-    2026-11-30 an approved input confirmation came this way too, as "DATA_CONFIRMATION_APPROVED. PREVIOUS_ACTION=...";
-    it is now data, `contracts.InputConfirmation`, and its turn reuses the confirmed plan's decision.)"""
-    from workflow_registry import ACTION_DEFINITIONS, workflow_name
-
-    # 2026-11-28: "continue" to a preparation step the chain offers next (SNAIL -> SPONGE -> LIONESS-PANDA) is read the
-    # same way (`follow_up.chain_next_task`): SPONGE and SNAIL are planned here, not as a workflow continuation.
-    # 2026-11-30 (repair 1.4): only the newest words count; a chain text in "Previous NetZoo goal" plans nothing.
-    from ..lean.request_facts import latest_words
-
-    newest = latest_words(task or "")
-    found = _NEXT.findall(newest)
-    action = found[-1] if found else ""
-    if action not in ACTION_DEFINITIONS:
-        return []
-    steps = [workflow_name(action)]
-    names = {workflow_name(key) for key in ACTION_DEFINITIONS}
-    # 2026-11-28: every later step the plan carried, in order ("then run LIONESS-PANDA on it; then run PORCUPINE on
-    # it"); before, only the last one was kept, so a three-step request lost its middle step.
-    then = [name for name in _THEN.findall(newest) if name in names and name != steps[0]]
-    return steps + list(dict.fromkeys(then))
+    raw = state.get("chain_next")
+    if not raw:
+        return [], None
+    chain = ChainNext.model_validate(raw)
+    if chain.task != routing_window(user_task):
+        return [], None
+    first = workflow_name(chain.action)
+    return [first, *dict.fromkeys(name for name in map(workflow_name, chain.later) if name != first)], chain.step
 
 
 def _client(context):
@@ -310,7 +280,7 @@ def _do_decision(task: str, found, raw: dict, requirements):
         decision = decision.model_copy(update={"then_action": then_action})
     if carried:
         decision = decision.model_copy(update={"later_actions": carried})
-    position = _CHAIN_STEP.findall(task)  # the step's place in the request's steps: carried (CHAIN_STEP=2), else 1
+    position = [raw["chain_step"]] if raw.get("chain_step") else []  # the step's place: carried (ChainNext.step), else 1
     if position or then_action:
         decision = decision.model_copy(update={"chain_step": int(position[-1]) if position else 1})
     kept = frozenset(step for step in ([then] if then else []) + after)
@@ -359,7 +329,7 @@ def _declined(task: str, found, raw: dict, verified: bool) -> list:
 
 def _decision(task: str, found, raw: dict, requirements, task_state):
     from ..contracts import TaskDecision
-    from ..contracts.core_decision import CoreDecision, DeclinedPart, FactQuestion
+    from ..contracts.core_decision import CoreDecision, FactQuestion
     from ..interpretation.task_answers import clarification_rounds
     from ..lean import _found, latest_words
 
@@ -427,7 +397,7 @@ def _asked_steps(task_state) -> list[str]:
     return (asked or known[-1:] or [[]])[-1]
 
 
-def _normalization_needs(context, state: dict, task: str, steps: list[str], usage):
+def _normalization_needs(context, state: dict, task: str, steps: list[str], usage, *, chained: bool = False):
     """(record, usage) for a plan with a normalization whose method the request does not name (2026-11-30, user: the
     method follows the description, all five usable): the old path's need reader (one strict call; only quotes found
     in the request are kept) says which corrections the request states, and `methods_for_needs` maps them (gene
@@ -436,7 +406,7 @@ def _normalization_needs(context, state: dict, task: str, steps: list[str], usag
     from ..normalization_request import method_named, methods_for_needs
     from .normalization_need_call import invoke_need_reader
 
-    if "NORMALIZE-EXPRESSION" not in steps or method_named(task) or confirmed_steps(task):
+    if "NORMALIZE-EXPRESSION" not in steps or method_named(task) or chained:
         return None
     if re.search(r"NORMALIZE-EXPRESSION\.normalization_method=", task):  # a chain already carries it
         return None
@@ -448,8 +418,32 @@ def _normalization_needs(context, state: dict, task: str, steps: list[str], usag
             "candidates": candidates, "method": candidates[0] if len(candidates) == 1 else None}, usage
 
 
-def classify_lean(context, state: dict, user_task: str) -> dict | None:
-    """The classify node's result from the lean decider, or None when its call fails (the old path then answers)."""
+UNREAD = ("The model could not read your request just now ({error}), so nothing was chosen or run. Please send it "
+          "again.")
+
+
+def _unread(context, state: dict, requirements, error: Exception) -> dict:
+    """Repair 4.1 (2026-11-30): a lean call that failed twice answers as such. Before, the older routing path answered
+    the turn instead -- another decision system, which routes all fifteen workflows (local traces: 5 of 114 lean calls,
+    all provider rate limits)."""
+    from ..contracts import TaskDecision
+    from ..contracts.core_decision import CoreDecision
+    from .context import record_event
+
+    text = UNREAD.format(error=type(error).__name__)
+    core = CoreDecision(kind="UNCHECKED", basis="lean", evidence={"lean": {"reply": text, "unread": True}})
+    decision = TaskDecision(action="no_tool", in_scope=True, should_execute=False, confidence=0.0,
+                            intent_type="answer_question", reason="The model could not read the request.", core=core)
+    record_event(context, state, "core.decision", "classify", core.model_dump(mode="json"))
+    return {"decision": decision.model_dump(), "request_requirements": requirements.model_dump(mode="json"),
+            "workflow_continuation": None, "token_usage": state.get("token_usage"),
+            "budget_warnings": state.get("budget_warnings") or [], "semantic_goal": {}, "requested_outcome": None,
+            "outcome_hypotheses": [], "capability_match": {}, "study_purpose": None}
+
+
+def classify_lean(context, state: dict, user_task: str) -> dict:
+    """The classify node's result from the lean decider. A call that fails is tried once more after a short wait, and
+    a second failure answers that the request could not be read (repair 4.1): the older path never answers for it."""
     from .. import lean
     from ..interpretation.request_requirements import read_request_requirements
     from ..lean import stated_settings
@@ -460,26 +454,36 @@ def classify_lean(context, state: dict, user_task: str) -> dict | None:
     requirements = read_request_requirements(latest_user_message(state["messages"]))
     model = context.router_model_name
     started = time.time()
-    if steps := confirmed_steps(user_task):  # R18: the approved plan continues; no model reads it again
-        found, raw, cost = lean.LeanDecision(kind="DO", steps=steps, rules=["R18: input files approved"]), {}, 0.0
-        raw = {"settings": stated_settings.read(user_task, steps)}  # the settings the continuation carries
+    steps, position = chain_steps(state, user_task)
+    if steps:  # R18: the step the chain offers next, accepted; no model reads it again
+        found, cost = lean.LeanDecision(kind="DO", steps=steps, rules=["R18: chain step accepted"]), 0.0
+        raw = {"settings": stated_settings.read(user_task, steps),  # the settings the chain carries, in its words
+               **({"chain_step": position} if position else {})}
     else:
-        try:
-            found, raw, cost = lean.decide(
-                user_task, _client(context), model,
-                max(getattr(context, "router_max_tokens", 0) or 0, lean_max_tokens(model)),
-                usage_extra="openrouter.ai" in llm_base_url(), plan_details=False,
-                asked_steps=_asked_steps(state.get("task_state")))
-        except Exception as error:  # noqa: BLE001 - recorded; the old path answers the turn
-            record_event(context, state, "lean.failed", "classify", {
-                "model": model, "error": f"{type(error).__name__}: {error}"[:300],
-                "seconds": round(time.time() - started, 2)})
-            return None
+        found = failure = None
+        for attempt in (1, 2):
+            try:
+                found, raw, cost = lean.decide(
+                    user_task, _client(context), model,
+                    max(getattr(context, "router_max_tokens", 0) or 0, lean_max_tokens(model)),
+                    usage_extra="openrouter.ai" in llm_base_url(), plan_details=False,
+                    asked_steps=_asked_steps(state.get("task_state")))
+                break
+            except Exception as error:  # noqa: BLE001 - recorded; tried once more, then answered as unread
+                failure = error
+                record_event(context, state, "lean.failed", "classify", {
+                    "model": model, "attempt": attempt, "error": f"{type(error).__name__}: {error}"[:300],
+                    "seconds": round(time.time() - started, 2)})
+                if attempt == 1:
+                    time.sleep(getattr(context, "lean_retry_seconds", 3.0))
+        if found is None:
+            return _unread(context, state, requirements, failure)
         if found.kind == "DO":  # 2026-11-28: settings the words state are read by code too, not only by the model
             raw = {**raw, "settings": stated_settings.merged(raw.get("settings"),
                                                              stated_settings.read(user_task, found.steps))}
     usage = _usage(state, found.calls, context)
-    if found.kind == "DO" and (chosen := _normalization_needs(context, state, user_task, found.steps, usage)):
+    if found.kind == "DO" and (chosen := _normalization_needs(context, state, user_task, found.steps, usage,
+                                                              chained=bool(steps))):
         raw, usage = {**raw, "normalization": chosen[0]}, chosen[1]
     decision = _decision(user_task, found, raw, requirements, state.get("task_state"))
     record_event(context, state, "lean.decision", "classify", {
@@ -496,7 +500,6 @@ def classify_lean(context, state: dict, user_task: str) -> dict | None:
         "decision": decision.model_dump(),
         "request_requirements": requirements.model_dump(mode="json"),
         "workflow_continuation": None,
-        "method_comparison": None,
         "token_usage": usage.model_dump(),
         "budget_warnings": state.get("budget_warnings") or [],
         "semantic_goal": {},

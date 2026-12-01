@@ -34,7 +34,6 @@ def classify_confirmation(context, state: dict) -> dict:
         "decision": decision.model_dump(),
         "request_requirements": requirements.model_dump(mode="json"),
         "workflow_continuation": None,
-        "method_comparison": None,
         "token_usage": state.get("token_usage"),
         "budget_warnings": state.get("budget_warnings") or [],
         "semantic_goal": {},

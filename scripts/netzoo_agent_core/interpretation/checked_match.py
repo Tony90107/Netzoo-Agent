@@ -39,15 +39,10 @@ from __future__ import annotations
 from workflow_registry import OUTPUT_CAPABILITIES
 
 from ..capability_sheet import entry
-from ..routing.capability_compatibility import _supported_artifacts
-from .unmapped_routes import is_unmapped
 
-__all__ = ["CHECK_MATCH_BASIS", "checked_match", "credited_workflows"]
+__all__ = [ "checked_match", "credited_workflows"]
 
-CHECK_MATCH_BASIS = "capability_check"
 _CLAIMS = ("exact", "ambiguous")
-# How routing reached its match; a workflow the user named, or an earlier turn confirmed, is not overruled.
-_USER_CHOSEN = ("workflow_name", "confirmed_context")
 
 
 def credited_workflows(check) -> list[str] | None:
@@ -67,51 +62,9 @@ def credited_workflows(check) -> list[str] | None:
     return common
 
 
-def _offered(decision) -> set[str]:
-    advice = decision.advisory_recommendation
-    return {*decision.matched_actions, *decision.hypothesis_actions, *decision.recommended_actions,
-            *([advice.action] if advice is not None else [])}
-
-
 def _chained(one: str, other: str) -> bool:
     """Whether one workflow's output is the other's registered input (a two-step answer)."""
     return any(target in (capability.handoff_targets if (capability := OUTPUT_CAPABILITIES.get(source)) else ())
                for source, target in ((one, other), (other, one)))
 
 
-def _produces_readings(action: str, decision) -> bool:
-    """Whether the workflow produces every typed reading routing gave the result, at its scale."""
-    capability = OUTPUT_CAPABILITIES.get(action)
-    readings = [*([decision.requested_outcome] if decision.requested_outcome is not None else []),
-                *(item.outcome for item in decision.outcome_hypotheses)]
-    return all(capability is not None and outcome.artifact_type in _supported_artifacts(capability) and (
-        outcome.granularity not in ("aggregate", "sample_specific") or outcome.granularity in capability.granularities)
-               for outcome in readings)
-
-
-def checked_match(decision, workflows) -> object:
-    """The decision with the check's single credited workflow as its match, or the decision unchanged."""
-    check = decision.capability_check
-    if (decision.action != "no_tool" or check is None or check.unconfirmed() or check.full_gap or check.unchecked
-            or decision.stated_hypotheses or is_unmapped(decision) or decision.match_basis in _USER_CHOSEN):
-        return decision
-    rejected = {item.action for item in decision.rejected_methods}
-    common = [action for action in credited_workflows(check) or [] if action in workflows and action not in rejected]
-    if len(common) != 1:
-        return decision
-    action = common[0]
-    offered = _offered(decision)
-    adopted = decision.match_basis == CHECK_MATCH_BASIS and decision.matched_actions == [action]  # idempotent
-    if not adopted and decision.capability_match_status in _CLAIMS and (
-            action in offered or any(_chained(action, other) for other in offered)):
-        return decision
-    reading = {} if _produces_readings(action, decision) else {
-        "requested_outcome": None, "outcome_hypotheses": []}
-    matched = decision.model_copy(update={
-        "matched_actions": [action], "recommended_actions": [action], "hypothesis_actions": [],
-        "alternative_actions": [], "advisory_recommendation": None, "clarification_question": None,
-        "capability_match_status": "exact", "match_basis": CHECK_MATCH_BASIS, **reading,
-        "reason": (f"The capability check credited {workflows[action].workflow} for every result the request asks "
-                   "for that a registered workflow gives."),
-    })
-    return decision if matched == decision else matched

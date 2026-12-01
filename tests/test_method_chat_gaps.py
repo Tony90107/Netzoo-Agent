@@ -1,26 +1,19 @@
 """Chat-layer gaps found by driving the seven new methods through the CLI (2026-11-09 tests, fixed 2026-11-10)."""
 from __future__ import annotations
 
-import importlib
 import sys
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import Mock
 
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import scorpion_io  # noqa: E402
 from netzoo_agent_core.cli.clarification import (  # noqa: E402
-    ClarificationInputError, clarification_continuation, parse_clarification_assignments,
+    ClarificationInputError, parse_clarification_assignments,
 )
-from netzoo_agent_core.contracts import FollowUpContext, InputEvidence, NextTurnPrompt, TaskDecision, WorkflowPlan  # noqa: E402
-from netzoo_agent_core.contracts.core_decision import CoreDecision, FactQuestion  # noqa: E402
-from netzoo_agent_core.engine.machine import ConversationMachine  # noqa: E402
-from netzoo_agent_core.engine.task_updates import after_turn  # noqa: E402
+from netzoo_agent_core.contracts import InputEvidence, TaskDecision, WorkflowPlan  # noqa: E402
 from netzoo_agent_core.interpretation.extraction import _task_path  # noqa: E402
-from netzoo_agent_core.prior_request import prior_decision  # noqa: E402
-from netzoo_agent_core.reply_cards.answer_buttons import ask_choices  # noqa: E402
+from decision_fixtures import prior_decision  # noqa: E402
 from netzoo_agent_core.routing.path_tokens import output_directory, tenx_directories  # noqa: E402
 
 SCORPION_PROSE = (
@@ -77,11 +70,11 @@ def _porcupine_plan():
 
 
 def test_answering_the_output_folder_keeps_the_files_the_request_gave():
-    task = clarification_continuation(_porcupine_plan(), {"output_dir": "tmp/a/porcupine"})
-    assert "sample_network_file is data/n.txt" in task and "pathway_file is data/p.gmt" in task
-    assert "output_dir is tmp/a/porcupine" in task
-    assert "CARRIED_DISCOVERED_FIELD=pathway_file." in task  # still awaiting its content confirmation
-    assert "CARRIED_DISCOVERED_FIELD=sample_network_file" not in task
+    from netzoo_agent_core.cli.clarification import input_choice
+
+    choice = input_choice(_porcupine_plan(), {"output_dir": "tmp/a/porcupine"})  # typed (repair 4.2)
+    assert choice.provided == {"sample_network_file": "data/n.txt", "output_dir": "tmp/a/porcupine"}
+    assert choice.carried == {"pathway_file": "data/p.gmt"}  # still awaiting its content confirmation
 
 
 def test_a_yes_or_no_is_never_a_path():
@@ -92,35 +85,6 @@ def test_a_yes_or_no_is_never_a_path():
             assert "needs a path" in str(error)
         else:
             raise AssertionError(f"{reply!r} was accepted as a path")
-
-
-def test_typing_no_on_a_yes_no_card_binds_the_answer(monkeypatch):
-    """Live 2026-11-09 e6: a typed "no" matched the "No" button and went on unbound; the confirm was asked again."""
-    monkeypatch.setenv("NETZOO_ANSWER_BUTTONS", "on")
-    confirm = FactQuestion(question="Before I go ahead, please confirm: is the data you will use a co-expression "
-                                    "matrix? (yes or no)", workflows=["PORCUPINE"],
-                           contract_quote="PORCUPINE incompatible_input_artifacts: coexpression_network",
-                           depends_on="jev:condition")
-    core = CoreDecision(kind="ASK", basis="jev_condition", facts=[confirm], workflows=["PORCUPINE"])
-    bootstrap = importlib.import_module("netzoo_agent_core.cli.bootstrap")
-    recorder = Mock()
-    recorder.start_run.return_value = "7f0e9a2c-0000-4000-8000-000000000001"
-    runtime = bootstrap.CliRuntime(
-        memory=SimpleNamespace(profile_id="p", profile_store=Mock(), episode_store=Mock()), project_policy=Mock(),
-        session_id="s", resume_id=None, conversation=[], pending_plan=None, active_usage=None, run_id=None,
-        recorder=recorder, trace_store=Mock(), ensure_trace_sync=lambda _run_id: None, app=object(),
-        input_func=Mock(), invoke_graph_turn_func=Mock(), reply_resolver=Mock())
-    machine = ConversationMachine(SimpleNamespace(task=None), runtime)
-    state = machine.state
-    state.task_state = after_turn(None, {"decision": {"core": core.model_dump(mode="json")}}, "Find pathways ...")
-    state.next_prompt = NextTurnPrompt(kind="clarify_outcome", question=confirm.question)
-    state.follow_up_context = FollowUpContext(prior_user_goal="Find pathways ...", prompt_kind="clarify_outcome",
-                                              prompt_question=confirm.question)
-    state.reply_card = {"choices": ask_choices(core).model_dump(mode="json")}
-    machine._submit_main("no")
-    assert [(fact.what, fact.value) for fact in state.task_state.facts] == [("jev:condition", "no")]
-    assert state.pending_task  # the turn goes on with the answer
-    assert recorder.start_run.called and recorder.append.call_args[0][0] == state.run_id  # live e6 rerun: run_id was None
 
 
 # --- SCORPION: groups and comparison stated in words, read against the metadata -----------------------------------
@@ -149,14 +113,6 @@ def test_scorpion_decision_carries_the_stated_groups():
 
 
 # --- a request that says where to save its results asks for them now ------------------------------------------------
-
-def test_saving_results_to_a_folder_is_a_run_request():
-    from netzoo_agent_core.routing.capability import reconcile_request_mode
-    goal = ("Find which pathways vary coherently across my sample-specific networks in data/n.txt, using the pathways "
-            "in data/p.gmt. Save the results to tmp/a/porcupine")
-    assert reconcile_request_mode(goal, "answer") == "execute"
-    assert reconcile_request_mode("How do I save the results to tmp/x?", "answer") == "answer"
-    assert reconcile_request_mode("Find pathways and save the results.", "answer") == "answer"  # no location
 
 
 # --- a failed tool says why ------------------------------------------------------------------------------------------

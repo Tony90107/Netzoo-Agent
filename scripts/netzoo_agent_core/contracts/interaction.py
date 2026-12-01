@@ -81,6 +81,9 @@ class WorkflowContinuation(BaseModel):
     action: RecommendedAction
     task: str = Field(min_length=1, max_length=ROUTER_CONTEXT_MAX_CHARS)
     parameters: dict[str, object] = Field(default_factory=dict, max_length=40)
+    carried: dict[str, str] = Field(default_factory=dict, max_length=40)
+    """Input files the earlier request named for this workflow by their words, not role=path (live 2026-11-06): found,
+    so the plan still asks the user to confirm them. Data, not "CARRIED_DISCOVERED_FIELD=" text (stage 2, 2026-11-30)."""
     recheck: bool = False
     """M2: the user changed the request this run was planned or held for (a24b K02: "the phospho data come from a
     different set of 25 mice"; K09: "Never mind the GPU - CPU is fine"). The run is checked again against the whole
@@ -106,26 +109,27 @@ class WorkflowContinuation(BaseModel):
         return self
 
 
-class MethodComparison(BaseModel):
-    """Workflows a picked Compare option asks to compare for one turn (Log 302).
-
-    Like a continuation it is passed outside message text and bound to the
-    current task, so neither the option's wording nor a quoted marker can
-    change which workflows are compared. It selects nothing and runs nothing.
-    """
+class ChainNext(BaseModel):
+    """The preparation step a request's chain offers next (SPONGE, SNAIL, dimension reduction), which the user
+    accepted ("continue"), and the steps after it -- typed state beside the turn's words, bound to them like a
+    WorkflowContinuation (architecture repair stage 2, 2026-11-30). Before, "CHAIN_NEXT. NEXT_ACTION=x. ... then run
+    Y on it. CHAIN_STEP=2;" text that the lean call read back by regex (R18)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    actions: list[RecommendedAction] = Field(min_length=2, max_length=6)
+    action: str
+    later: list[str] = Field(default_factory=list, max_length=8)
+    step: int | None = Field(default=None, ge=1, le=99)
     task: str = Field(min_length=1, max_length=ROUTER_CONTEXT_MAX_CHARS)
 
-    @field_validator("actions")
+    @field_validator("action", "later")
     @classmethod
-    def distinct_registered_workflows(cls, actions: list[str]) -> list[str]:
-        if len(set(actions)) != len(actions) or set(actions) - set(RUN_ACTIONS):
-            raise ValueError("Only distinct registered workflows can be compared.")
-        return actions
+    def registered_actions(cls, value):
+        from workflow_registry import ACTION_DEFINITIONS
 
+        if any(action not in ACTION_DEFINITIONS for action in ([value] if isinstance(value, str) else value)):
+            raise ValueError("Only registered steps can be continued.")
+        return value
 
 
 class InputConfirmation(BaseModel):
@@ -154,6 +158,8 @@ class InputConfirmation(BaseModel):
     provided: dict[str, str] = Field(default_factory=dict)
     """What the plan showed as given by the user (inputs and outputs, e.g. output_file=outputs/my-net.tsv): still the
     user's own values on this turn, whose words need not repeat them."""
+    carried: dict[str, str] = Field(default_factory=dict)
+    """Files the agent found that the user has not confirmed yet (a missing-input answer leaves them as they were)."""
 
     @field_validator("inputs")
     @classmethod
@@ -166,7 +172,8 @@ class InputConfirmation(BaseModel):
     def a_decision_and_known_fields(self):
         TaskDecision.model_validate(self.decision)
         if (set(self.selected) - set(self.inputs) or set(self.defaulted) - OUTPUT_ROLE_FIELDS
-                or set(self.provided) - INPUT_ROLE_FIELDS - OUTPUT_ROLE_FIELDS):
+                or set(self.provided) - INPUT_ROLE_FIELDS - OUTPUT_ROLE_FIELDS
+                or set(self.carried) - INPUT_ROLE_FIELDS or set(self.carried) & set(self.inputs)):
             raise ValueError("Selected fields must be confirmed inputs, defaulted ones outputs.")
         return self
 
@@ -174,8 +181,8 @@ class InputConfirmation(BaseModel):
 __all__ = [
     "ContextualReplyResolution",
     "FollowUpContext",
+    "ChainNext",
     "InputConfirmation",
-    "MethodComparison",
     "ReplyIntent",
     "ReplyIntentDecision",
     "WorkflowConversationFact",

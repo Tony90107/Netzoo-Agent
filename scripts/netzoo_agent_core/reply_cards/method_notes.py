@@ -14,21 +14,17 @@ from __future__ import annotations
 
 import re
 
-from workflow_registry import OUTPUT_CAPABILITIES, REQUIRED_INPUT_GROUPS, REQUIRED_INPUTS
+from workflow_registry import REQUIRED_INPUT_GROUPS, REQUIRED_INPUTS
 
-from ..routing.capability_compatibility import _supported_artifacts, input_availability
 
 __all__ = [
     "INPUT_ARTIFACTS",
     "SHORT_INPUT_LABELS",
-    "condition_phrase",
-    "fit_notes",
     "gives",
     "highlight",
     "input_fields",
     "missing_input_labels",
     "needs_line",
-    "unmentioned_input_labels",
 ]
 
 _HIGHLIGHTS: dict[str, str] = {
@@ -118,9 +114,6 @@ INPUT_ARTIFACTS: dict[str, str] = {
 }
 
 _REGULATORS = {"tf": "TF", "mirna": "miRNA"}
-_NETWORK_RESULTS = frozenset({
-    "regulatory_network", "signed_regulatory_effect_network", "coexpression_network", "multi_omic_network",
-})
 _NOUNS = {
     "regulatory_network": "a regulatory network",
     "signed_regulatory_effect_network": "a signed regulatory-effect network",
@@ -138,51 +131,6 @@ def highlight(action: str) -> str:
 
 def gives(action: str) -> str:
     return _GIVES.get(action, "")
-
-
-def condition_phrase(condition: str) -> str:
-    return _CONDITIONS.get(condition, "")
-
-
-def _regulators(values) -> str:
-    return " + ".join(_REGULATORS.get(value, value) for value in sorted(values, key=lambda v: v != "tf"))
-
-
-def fit_notes(action: str, outcome) -> tuple[list[str], list[str]]:
-    """(matches, mismatches) of one workflow against the typed request.
-
-    Read from typed dimensions only -- regulators, scale, result -- never from
-    the request's wording, so a note can explain an option's order but can
-    never be a keyword match.
-    """
-    capability = OUTPUT_CAPABILITIES.get(action)
-    if capability is None or outcome is None or outcome.artifact_type == "unknown":
-        return [], []
-    matches, mismatches = [], []
-    requested = set(outcome.regulator_types) - {"unknown"}
-    offered = set(capability.regulator_types)
-    if requested and offered:
-        if requested == offered and len(requested) > 1:
-            matches.append(f"models the {_regulators(requested)} regulators you asked for")
-        elif requested - offered:
-            mismatches.append(f"models {_regulators(offered)} only, not {_regulators(requested - offered)}")
-        elif offered - requested:
-            mismatches.append(f"also adds {_regulators(offered - requested)} regulators")
-    scales = set(capability.granularities)
-    if outcome.granularity == "sample_specific" and "sample_specific" not in scales:
-        # GIRAFFE's TF activity is per sample while its network is not.
-        mismatches.append("its network covers the whole cohort, not one per sample"
-                          if capability.artifact_type in _NETWORK_RESULTS
-                          else "gives one cohort-level result, not one per sample")
-    elif outcome.granularity == "aggregate" and "aggregate" not in scales:
-        mismatches.append("gives one result per sample, not one cohort network")
-    supported = _supported_artifacts(capability)
-    if outcome.artifact_type == "regulatory_network_and_tf_activity" and "regulatory_network" in supported \
-            and "tf_activity_matrix" not in supported:
-        mismatches.append("gives the network but no TF activity")
-    elif outcome.artifact_type not in supported:
-        mismatches.append(f"produces {_NOUNS.get(capability.artifact_type, capability.artifact_type.replace('_', ' '))} instead")
-    return matches, mismatches
 
 
 def input_fields(action: str) -> tuple[list[str], list[tuple[str, ...]]]:
@@ -253,14 +201,3 @@ def missing_input_labels(action: str, present: frozenset[str] | set[str], task: 
     return labels
 
 
-def unmentioned_input_labels(action: str, task: str, present: frozenset[str] | set[str]) -> list[str]:
-    """Required inputs the request does not name, not even loosely, when its wording names any input.
-
-    Unlike the option notes this is said outright ("Not mentioned in your
-    request: ..."), so it rests on the wording alone: a request that describes
-    no data ("I want one cohort-wide TF network") gets no note. ``present``
-    (wording and readings) can only silence a role.
-    """
-    if not input_availability(task).present:
-        return []
-    return missing_input_labels(action, present, task)

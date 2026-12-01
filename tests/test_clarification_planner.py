@@ -11,10 +11,6 @@ from netzoo_agent_core.routing.capability_compatibility import (  # noqa: E402
     _accepts_inputs,
     input_availability,
 )
-from netzoo_agent_core.routing.clarification_planner import (  # noqa: E402
-    ClarificationPlanner,
-    plan_clarification,
-)
 from workflow_registry import OUTPUT_CAPABILITIES  # noqa: E402
 
 
@@ -74,45 +70,3 @@ def test_explicitly_absent_required_input_eliminates_a_candidate():
     )
 
 
-def test_planner_asks_biological_role_before_method_jargon():
-    outcome = RequestedOutcome(
-        operation="infer",
-        artifact_type="regulatory_network",
-        entity_types=["gene"],
-        granularity="sample_specific",
-    )
-
-    decision = plan_clarification(
-        ["run_lioness_panda", "run_lioness_puma"], outcomes=[outcome]
-    )
-
-    assert decision is not None
-    assert decision.dimension == "regulator_type"
-    assert "transcription factors" in decision.question
-    assert "run_lioness" not in decision.question
-
-
-def test_planner_uses_algorithmic_philosophy_when_output_dimensions_are_settled():
-    outcome = RequestedOutcome(
-        operation="infer",
-        artifact_type="regulatory_network",
-        entity_types=["tf", "gene"],
-        regulator_types=["tf"],
-        target_types=["gene"],
-        granularity="aggregate",
-    )
-
-    decision = ClarificationPlanner().plan(
-        ["run_panda", "run_otter", "run_giraffe"], outcomes=[outcome]
-    )
-
-    assert decision is not None
-    assert decision.dimension == "algorithm"
-    labels = {option.label for option in decision.options}
-    assert "iterative message passing" in labels
-    assert "continuous relaxed graph matching" in labels
-    assert all(action not in decision.question for action in decision.candidate_actions)
-
-
-def test_planner_returns_none_when_there_is_no_choice_to_resolve():
-    assert plan_clarification(["run_panda"]) is None

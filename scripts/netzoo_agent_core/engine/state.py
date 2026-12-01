@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from ..contracts import FollowUpContext
-from ..contracts.interaction import InputConfirmation, MethodComparison, WorkflowContinuation
+from ..contracts.interaction import ChainNext, InputConfirmation, WorkflowContinuation
 from ..contracts.planning import WorkflowPlan
 from ..contracts.state import NextTurnPrompt
 from ..contracts.task_state import TaskState
@@ -66,14 +66,14 @@ class ConversationState:
     pending_task: str | None = None
     pending_execute_once: bool = False
     pending_continuation: WorkflowContinuation | None = None
-    pending_comparison: MethodComparison | None = None
+    pending_chain: ChainNext | None = None  # stage 2: the preparation step a chain offers next, as data
     pending_confirmation: InputConfirmation | None = None  # repair phase 3
 
     def clear_pending_turn(self) -> None:
         self.pending_task = None
         self.pending_execute_once = False
         self.pending_continuation = None
-        self.pending_comparison = None
+        self.pending_chain = None
         self.pending_confirmation = None
 
     def clear_preview(self) -> None:

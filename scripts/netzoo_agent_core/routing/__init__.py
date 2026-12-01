@@ -1,22 +1,6 @@
 """Capability routing, retrieval, dispatch, and result normalization."""
 
-from .capability import (
-    CONTEXT7_LIBRARY_ALIASES,
-    MIN_TOOL_CONFIDENCE,
-    WORKFLOW_INFORMATION_PATTERNS,
-    enforce_capability_gate,
-    has_direct_execution_intent,
-    has_explicit_execution_request as has_explicit_execution_request,
-    has_explicit_advice_intent as has_explicit_advice_intent,
-    infer_advisory_capabilities,
-    infer_goal_capabilities,
-    inferred_execution_action,
-    is_workflow_information_request,
-    is_workflow_selection_request,
-    normalize_context7_library,
-    reconcile_request_mode as reconcile_request_mode,
-    validate_task_text,
-)
+from .capability import CONTEXT7_LIBRARY_ALIASES, WORKFLOW_INFORMATION_PATTERNS, enforce_capability_gate, has_explicit_execution_request as has_explicit_execution_request, has_explicit_advice_intent as has_explicit_advice_intent, is_workflow_information_request, normalize_context7_library
 from .discovery import (
     FILE_DISCOVERY_MAX_DEPTH,
     FILE_DISCOVERY_MAX_RESULTS,
@@ -27,12 +11,7 @@ from .discovery import (
     _find_candidate_files,
     _score_candidate_file,
 )
-from .outcome_matching import (
-    apply_outcome_match,
-    guidance_actions_for,
-    match_semantic_request,  # noqa: F401 -- direct internal import
-    match_requested_outcome,
-)
+from .outcome_matching import guidance_actions_for
 from .dispatch import execute_selected_tool
 from .results import (
     _diagnostic_messages,
@@ -56,7 +35,6 @@ from .retrieval import (
 )
 
 __all__ = [
-    "MIN_TOOL_CONFIDENCE",
     "FILE_DISCOVERY_MAX_DEPTH",
     "FILE_DISCOVERY_MAX_VISITED",
     "FILE_DISCOVERY_MAX_RESULTS",
@@ -67,16 +45,8 @@ __all__ = [
     "CONTEXT7_LIBRARY_ALIASES",
     "WORKFLOW_INFORMATION_PATTERNS",
     "is_workflow_information_request",
-    "is_workflow_selection_request",
-    "infer_goal_capabilities",
-    "infer_advisory_capabilities",
-    "inferred_execution_action",
-    "has_direct_execution_intent",
-    "validate_task_text",
     "normalize_context7_library",
     "enforce_capability_gate",
-    "apply_outcome_match",
-    "match_requested_outcome",
     "guidance_actions_for",
     "_extract_named_path",
     "_score_candidate_file",

@@ -368,7 +368,6 @@ def test_a_title_is_the_first_request_never_a_stored_marker(store):
     assert client.get("/v1/history/t2", headers=AUTH).json()["title"] == "build per-sample miRNA networks for my cohort"
 
 
-
 def test_a_session_another_process_already_pruned_is_skipped(tmp_path, monkeypatch):
     # TEST_PROMPTS r6 (2026-10-04): five CLI processes started together after
     # the date changed, and three crashed on FileNotFoundError while pruning.

@@ -5,22 +5,18 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import BaseModel, Field
-from workflow_registry import ActionName, ArtifactType, IntentType, PreferenceKey, RecommendedAction
+from workflow_registry import ActionName, IntentType, PreferenceKey, RecommendedAction
 
 ChainAction = RecommendedAction | Literal["build_priors", "normalize_expression", "reduce_dimensions"]
 """A step of a multi-step request: a workflow, or a preparation step planned by the lean call (2026-11-28)."""
 
-from .applicability import CandidateApplicability
 from .authorization import OperationAuthorization
-from .capability_check import CapabilityCheck, RunVerdict
+from .capability_check import RunVerdict
 from .core_decision import CoreDecision
-from .fact_check import FactCheck
-from .data_plan import DataPlan
 from .normalization import NormalizationChoice
 from .outcomes import (
     RUNNABLE_CAPABILITY_COUNT,
     AddressedConcern,
-    StatedHypothesis,
     AdvisoryRecommendation,
     MethodCapabilityGap,
     CapabilityMatchStatus,
@@ -104,10 +100,6 @@ class TaskDecision(BaseModel):
         ),
     )
     requested_outcome: RequestedOutcome | None = None
-    guidance_input_artifacts: list[ArtifactType] = Field(
-        default_factory=list, max_length=4,
-        description="Candidate-compatible lexical input clues; not a validated current-input classification, user goal or execution authority.",
-    )
     outcome_hypotheses: list[OutcomeHypothesis] = Field(
         default_factory=list, max_length=3
     )
@@ -146,12 +138,6 @@ class TaskDecision(BaseModel):
     addressed_concerns: list[AddressedConcern] = Field(
         default_factory=list, max_length=6, exclude_if=lambda value: not value,
     )
-    # The hypotheses a request states, each quoted and matched to a registry
-    # basis (Log 254), so the reply answers one hypothesis at a time. Advisory;
-    # omitted from dumps while empty.
-    stated_hypotheses: list[StatedHypothesis] = Field(
-        default_factory=list, max_length=24, exclude_if=lambda value: not value,
-    )
     # Folders whose file contents routing read to advise among tied
     # workflows (Log 154); lets every reply say so truthfully. Omitted from
     # dumps while empty.
@@ -171,19 +157,6 @@ class TaskDecision(BaseModel):
     operation_authorization: OperationAuthorization | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
-    # Plan item 4 (Log 380): what the request says about its TF priors and
-    # miRNA data (the data-facts call, quotes verified), and each listed
-    # workflow judged against it. Code-owned, advisory, omitted while unset.
-    data_facts: dict[str, str] | None = Field(default=None, exclude_if=lambda value: value is None)
-    applicability: list[CandidateApplicability] = Field(
-        default_factory=list, exclude_if=lambda value: not value,
-    )
-    # Plan item 5 (Log 383): what the question needs and what the reply asks and
-    # says about it, decided once for every renderer. Code-owned; omitted while unset.
-    data_plan: DataPlan | None = Field(default=None, exclude_if=lambda value: value is None)
-    # Log 387: each thing the request asks for, checked against the capability
-    # sheet, with the sentences no check covered. Code-owned; omitted while unset.
-    capability_check: CapabilityCheck | None = Field(default=None, exclude_if=lambda value: value is None)
     # Verdict layer step 1: both model readings (intent router, semantic interpreter) asked for the work to be done
     # now, so a single workflow the final verdict credits is run (r17: 75/90 run commands were answered as guidance).
     # Code-owned; omitted while False.
@@ -195,8 +168,6 @@ class TaskDecision(BaseModel):
     # Core decision spec (2026-10-15): the turn's four-way call (`interpretation.core_decision.decide_core`).
     # Phase 0 records it in shadow; nothing reads it. Code-owned; omitted while unset.
     core: CoreDecision | None = Field(default=None, exclude_if=lambda value: value is None)
-    # Core decision spec, phase 2: the fact agent's kept and rejected proposals (R1-R6). Code-owned; omitted unset.
-    fact_check: FactCheck | None = Field(default=None, exclude_if=lambda value: value is None)
     missing_inputs: list[str] = Field(default_factory=list)
     expression_file: str | None = None
     design_file: str | None = None

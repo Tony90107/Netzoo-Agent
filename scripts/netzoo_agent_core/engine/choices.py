@@ -10,7 +10,7 @@ workflow the previous turn itself offered.
 
 from __future__ import annotations
 
-from workflow_registry import OUTPUT_CAPABILITIES, RUN_ACTIONS
+from workflow_registry import RUN_ACTIONS
 
 from ..contracts import ContextualReplyResolution, FollowUpContext
 from ..contracts.interaction import WorkflowContinuation
@@ -18,7 +18,7 @@ from ..contracts.state import NextTurnPrompt
 from ..interpretation.request_requirements import carried_parameters
 from ..routing_window import routing_window
 
-__all__ = ["chosen_option", "confirmed_outcome_task", "execution_continuation", "follow_up_task", "selectable_options",
+__all__ = ["chosen_option", "execution_continuation", "follow_up_task", "selectable_options",
            "trusted_actions"]
 
 
@@ -50,11 +50,11 @@ def chosen_option(card: dict | None, answer: str) -> dict | None:
 
 
 def trusted_actions(card: dict | None, prompt: NextTurnPrompt, context: FollowUpContext | None) -> set[str]:
-    """Workflows the previous turn offered: its candidates, its continuation, its alternative."""
-    trusted = {prompt.continuation_action, prompt.alternative_action}
+    """Workflows the previous turn offered: its candidates and its continuation."""
+    trusted = {prompt.continuation_action}
     if context is not None:
         trusted.update(context.candidate_actions)
-        trusted.update((context.continuation_action, context.alternative_action))
+        trusted.add(context.continuation_action)
     # The card's question options come from the same decision's candidate lists
     # (ties, stated hypotheses, readings, alternatives), which the follow-up
     # context only partly carries. Next steps add nothing: each names the
@@ -64,21 +64,6 @@ def trusted_actions(card: dict | None, prompt: NextTurnPrompt, context: FollowUp
         if option.get("action"):
             trusted.add(option["action"])
     return {action for action in trusted if action in RUN_ACTIONS}
-
-
-def confirmed_outcome_task(action: str, granularity: str | None = None) -> str:
-    """The marker `resolve_next_turn_input` writes for a confirmed outcome."""
-    capability = OUTPUT_CAPABILITIES.get(action)
-    suffix = (
-        f" CONFIRMED_GRANULARITY={granularity}."
-        if granularity and capability is not None and granularity in capability.granularities
-        else ""
-    )
-    return (
-        f"CONFIRMED_OUTCOME_ACTION={action}.{suffix} "
-        "Explain the confirmed supported outcome and recommend its workflow. "
-        "Do not execute it yet."
-    )
 
 
 def follow_up_task(context: FollowUpContext | None, answer: str) -> str:

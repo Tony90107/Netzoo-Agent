@@ -13,10 +13,7 @@ from netzoo_agent_core.contracts import TaskDecision  # noqa: E402
 from netzoo_agent_core.contracts.outcomes import (  # noqa: E402
     AdvisoryCondition, AdvisoryRecommendation, OutcomeHypothesis, RequestedOutcome,
 )
-from netzoo_agent_core.graph.response_context import validated_workflow_context  # noqa: E402
-from netzoo_agent_core.interpretation.concept_answers import render_outcome_clarification  # noqa: E402
 from netzoo_agent_core.interpretation.input_bindings import request_input_bindings  # noqa: E402
-from netzoo_agent_core.interpretation.verified_guidance import render_verified_guidance  # noqa: E402
 from netzoo_agent_core.policy import ProjectPolicyLoader  # noqa: E402
 
 POLICY = ProjectPolicyLoader(ROOT).load()
@@ -44,33 +41,3 @@ def _puma_recommendation():
     )
 
 
-def test_another_family_with_several_methods_is_named_once():
-    answer = render_outcome_clarification(_puma_recommendation(), POLICY)
-    options = answer.split("Other compatible option(s):\n", 1)[1].split("\n\n", 1)[0].splitlines()
-
-    assert "- If you need a tF-only regulatory network instead" not in answer
-    assert "- If you need a TF-only regulatory network instead: **PANDA**, **LIONESS-PANDA**, **OTTER**." in options
-    assert any(line.startswith("- **LIONESS-PUMA** — preferred when") for line in options)
-    assert any(line.startswith("- **GIRAFFE** — preferred when") for line in options)
-    assert len(options) == 3
-
-
-def test_downstream_notes_wait_for_a_stated_concern():
-    answer = render_outcome_clarification(_puma_recommendation(), POLICY)
-    assert "Downstream use" not in answer and "Targeting scores" not in answer
-
-
-def test_a_conceptual_card_is_prose_and_an_operational_one_lists_controls():
-    decision = TaskDecision(
-        action="no_tool", in_scope=True, should_execute=False, intent_type="answer_question", confidence=1.0,
-        reason="guidance", capability_match_status="exact", matched_actions=["run_otter"], recommended_actions=["run_otter"],
-    )
-    from netzoo_agent_core.interpretation.verified_guidance import guidance_contract
-    compact = render_verified_guidance(decision, guidance_contract(decision, POLICY, "How does OTTER work?"))
-    assert "Routing-level input modality" not in compact and "Other declared controls" not in compact
-    assert "Required alternative (provide one):" in compact and "Outputs:" in compact
-    # The production facts builder carries the input groups too.
-    production = render_verified_guidance(decision, validated_workflow_context(decision, POLICY, task="How does OTTER work?"))
-    assert "Required alternative (provide one):" in production and "`coexpression_file`" in production
-    detailed = render_verified_guidance(decision, guidance_contract(decision, POLICY, "What are OTTER's parameters and defaults?"))
-    assert "Other declared controls" in detailed
