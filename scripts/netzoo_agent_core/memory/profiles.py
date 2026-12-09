@@ -22,6 +22,9 @@ from .storage import (
 
 __all__: list[str] = []
 
+_RETIRED_KEYS = frozenset({"preferred_workflow"})
+"""Keys an older profile may hold that nothing reads any more (phase 7, 2026-12-01); dropped when it is loaded."""
+
 
 class UserProfileStore:
     """Confirmed long-term preferences. Nothing is inferred or written implicitly."""
@@ -52,6 +55,9 @@ class UserProfileStore:
             )
         if profile.version != 1:
             raise ValueError(f"Unsupported profile memory version: {profile.version}.")
+        for retired in _RETIRED_KEYS & set(profile.preferences):  # phase 7: never read by anything; dropped on load
+            profile.preferences.pop(retired)
+            profile.sources.pop(retired, None)
         unknown_keys = set(profile.preferences) - PROFILE_PREFERENCE_KEYS
         if unknown_keys:
             raise ValueError(
@@ -104,21 +110,6 @@ class UserProfileStore:
                     "default_output_dir must be inside the project outputs/ directory."
                 )
             return _display_path(resolved)
-        if proposal.key == "preferred_workflow":
-            normalized = value.casefold().replace("-", "_").removeprefix("run_")
-            allowed = {
-                "panda",
-                "puma",
-                "lioness_panda",
-                "lioness_puma",
-                "lioness_coexpression",
-                "condor",
-            }
-            if normalized not in allowed:
-                raise ValueError(
-                    "preferred_workflow is not an allow-listed NetZoo workflow."
-                )
-            return normalized
         raise ValueError(f"Unsupported preference key: {proposal.key}")
 
     def pending(

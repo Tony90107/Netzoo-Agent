@@ -139,6 +139,7 @@ class SessionSupervisor:
                 "session_id": handle.session_id,
                 "alive": handle.process.is_alive(),
                 "stopped": handle.stopped,
+                "turn_running": handle.turn_running,
                 "seq": handle.seq,
                 "idle_seconds": round(time.monotonic() - handle.last_activity, 1),
             }

@@ -5,9 +5,7 @@ from __future__ import annotations
 from ..contracts import (
     AgentState,
     TaskDecision,
-    UserProfile,
     _trace,
-    _ui_text,
 )
 from ..llm import latest_user_message, latest_user_task
 from ..planning import build_workflow_plan, render_plan
@@ -53,17 +51,6 @@ def plan_task(context: _GraphContext, state: AgentState) -> dict:
         content_mapper=mapper,
         input_confirmation=state.get("input_confirmation"),
     )
-    profile = UserProfile.model_validate(state.get("profile"))
-    pending_preferences = context.profile_store.pending(
-        profile, decision.preference_updates
-    )
-    if "PREFERENCE_CONFIRMATION_REJECTED" in user_task:
-        pending_preferences = []
-    if pending_preferences:
-        plan.status = "needs_confirmation"
-        plan.preference_proposals = pending_preferences
-        plan.question = _ui_text("Confirm whether these preferences should be saved.")
-        plan.steps = []
     _trace("plan", f"Planner: {plan.workflow} / {plan.status}", render_plan(plan))
     if plan.status == "needs_input":
         _trace("input", "The Planner requires additional input", plan.question)

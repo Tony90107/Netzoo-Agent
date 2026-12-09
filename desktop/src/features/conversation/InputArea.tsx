@@ -16,6 +16,7 @@ import { RefObject, useEffect, useRef, useState } from "react";
 import { ViewPayload } from "../../transport/protocol";
 import { ChoicePanel } from "./ChoicePanel";
 import { Markdown } from "./Markdown";
+import { isMac } from "../../app/platform";
 
 type Props = {
   view: ViewPayload;
@@ -76,7 +77,7 @@ function FreeText({
           }
         }}
       />
-      <button className="btn btn--primary" type="button" onClick={submit}>
+      <button className="btn btn--primary" type="button" disabled={!text.trim()} title={isMac() ? "Send (↩) · new line (⇧↩)" : "Send (Enter) · new line (Shift+Enter)"} onClick={submit}>
         {submitLabel}
       </button>
     </div>
@@ -222,19 +223,6 @@ export function InputArea({ view, busy, onAnswer, onApprove, onDecline, onOpenOu
             </button>
           </div>
         </div>
-      );
-
-    case "preference_confirmation":
-      return (
-        <Choices
-          title="Save these preferences to your profile?"
-          question={<AgentQuestion view={view} />}
-          options={[
-            { key: "yes", label: "Save", answer: "y" },
-            { key: "no", label: "Do not save", answer: "n" },
-          ]}
-          onPick={onAnswer}
-        />
       );
 
     case "input_confirmation":

@@ -7,7 +7,7 @@ from workflow_registry import OUTPUT_CAPABILITIES
 
 from ..contracts import AgentState, LLMUsage, TaskDecision
 from ..contracts.interaction import WorkflowContinuation
-from ..contracts.capability_check import RunVerdict
+from ..contracts.run_verdict import RunVerdict
 from ..contracts.outcomes import RequestedOutcome
 from ..interpretation.hydration import hydrate_router_decision
 from ..interpretation.semantic_goal import outcome_routing_state

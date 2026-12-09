@@ -269,6 +269,8 @@ MEANINGS: dict[str, Meaning] = {
         (),
         (FileRule(r"\.dimred\.json$", "Dimension reduction record: method, settings, dropped features, PCA variance",
                   kind="run record"),
+         FileRule(r"\.color-[^/]+\.png$", "Scatter plot coloured by a metadata column (legend for categories, "
+                  "colour bar for z-scores; grey points have no value)", kind="plot"),
          FileRule(r"\.png$", "Scatter plot of the first two components", kind="plot"),
          FileRule("role:output_file", "Coordinates: one row per sample, one column per component", kind="table")),
     ),

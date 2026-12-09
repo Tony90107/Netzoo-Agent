@@ -264,10 +264,6 @@ class CapabilityGateTests(unittest.TestCase):
         self.assertEqual(result.action, "run_panda")
 
 
-
-
-
-
     def test_structured_acceptance_continues_the_recommended_workflow(self):
         prompt = agent.NextTurnPrompt(
             kind="recommended_workflow",
@@ -374,8 +370,6 @@ class CapabilityGateTests(unittest.TestCase):
         self.assertIn("Enter/back: start a new task | exit: close", rendered)
 
 
-
-
     def test_rejected_plan_gets_revision_follow_up(self):
         decision = self.decision()
         plan = agent.WorkflowPlan(
@@ -429,7 +423,6 @@ class CapabilityGateTests(unittest.TestCase):
         self.assertIn("inspect or refine the result", prompt.question)
 
 
-
     def test_capability_gate_accepts_unnamed_but_unambiguous_goal(self):
         result = agent.enforce_capability_gate(
             self.decision(
@@ -462,7 +455,6 @@ class CapabilityGateTests(unittest.TestCase):
         )
         self.assertEqual(result.action, "query_context7")
         self.assertEqual(result.library_name, "netZooPy")
-
 
 
     def test_context7_rejects_non_allowlisted_library(self):
@@ -1230,10 +1222,6 @@ class CapabilityGateTests(unittest.TestCase):
         )
 
 
-
-
-
-
     def test_lioness_text_does_not_create_a_deterministic_mode_prompt(self):
         raw = agent.TaskDecision(
             action="no_tool",
@@ -1260,7 +1248,6 @@ class CapabilityGateTests(unittest.TestCase):
         plan = agent.build_workflow_plan(raw, "幫我跑一次LIONESS EXPRESSION做測試")
 
         self.assertEqual(plan.status, "needs_confirmation")
-
 
 
     def test_no_tool_plan_does_not_invent_lioness_mode_choices(self):
@@ -2523,41 +2510,6 @@ class CapabilityGateTests(unittest.TestCase):
         self.assertLess(len(router_schema), len(task_schema) * 0.65)
 
 
-    def test_router_hydration_parses_paths_and_explicit_preference(self):
-        decision = agent.hydrate_router_decision(
-            agent.RouterDecision(
-                action="run_panda",
-                in_scope=True,
-                intent_type="run_analysis",
-                confidence=0.95,
-                reason="PANDA run",
-                outcome_hypotheses=[
-                    agent.OutcomeHypothesis(
-                        outcome=agent.RequestedOutcome(
-                            operation="infer",
-                            artifact_type="regulatory_network",
-                            entity_types=["tf", "gene"],
-                            display_entities=["TF", "gene"],
-                            regulator_types=["tf"],
-                            target_types=["gene"],
-                            granularity="aggregate",
-                            unresolved_dimensions=[],
-                        ),
-                        confidence=0.95,
-                        evidence=[],
-                        assumptions=[],
-                    )
-                ],
-            ),
-            (
-                "Remember that my default output directory is outputs/alice. "
-                "Run PANDA, expression=data/expression.tsv"
-            ),
-        )
-
-        self.assertEqual(decision.expression_file, "data/expression.tsv")
-        self.assertEqual(decision.preference_updates[0].key, "default_output_dir")
-        self.assertEqual(decision.preference_updates[0].value, "outputs/alice")
 
     def test_token_usage_prefers_provider_metadata_and_enforces_budget(self):
         response = type(

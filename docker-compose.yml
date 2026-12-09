@@ -40,8 +40,9 @@ services:
       NETZOO_LEAN_RESULT_CHECK: ${NETZOO_LEAN_RESULT_CHECK:-}
       NETZOO_LEAN_EXPLAIN_SCOPE: ${NETZOO_LEAN_EXPLAIN_SCOPE:-}
       NETZOO_LEAN_CONDITION_CHECK: ${NETZOO_LEAN_CONDITION_CHECK:-}
-      NETZOO_CHECK_SCHEMA: ${NETZOO_CHECK_SCHEMA:-}
-      NETZOO_FACT_MODEL: ${NETZOO_FACT_MODEL:-}
+      NETZOO_LEAN_RULES_OFF: ${NETZOO_LEAN_RULES_OFF:-}
+      NETZOO_MEMORY: ${NETZOO_MEMORY:-}
+      NETZOO_CONVERSATION_BRIEF: ${NETZOO_CONVERSATION_BRIEF:-}
       NETZOO_ANSWER_BUTTONS: ${NETZOO_ANSWER_BUTTONS:-}
       NETZOO_AUTO_TITLE: ${NETZOO_AUTO_TITLE:-}
     command: bash
@@ -118,13 +119,18 @@ services:
       NETZOO_MCP_EXECUTE: ${NETZOO_MCP_EXECUTE:-}
       # How long a tool call waits for a turn before answering "running".
       NETZOO_MCP_WAIT_SECONDS: ${NETZOO_MCP_WAIT_SECONDS:-45}
+      # A conversation keeps its server for as long as it is open. After this
+      # many seconds with nothing to do, the server stops and only the small
+      # relay stays; the next call starts it again. 0 keeps it running.
+      NETZOO_MCP_IDLE_SECONDS: ${NETZOO_MCP_IDLE_SECONDS:-600}
       # As for the daemon: run the mounted working tree, not the code baked
       # into the image.
       PYTHONPATH: /work/scripts:/opt/netZooPy:/opt/netzoo-harness
+    # The relay runs as a plain script: importing the package would load the
+    # agent and its libraries, the memory the relay exists to give back.
     command:
       - python
-      - -m
-      - netzoo_agent_core.mcp_server
+      - /work/scripts/netzoo_agent_core/mcp_server/relay.py
 
 # The optional observer stack lives in docker-compose.observer.yml. Keeping
 # its required secrets out of this default file lets `docker compose run

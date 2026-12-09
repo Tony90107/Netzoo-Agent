@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..log_request import AUTO_LOG_WORKFLOWS
 from .paths import _resolve_user_path
 
 __all__ = [
@@ -38,6 +39,8 @@ __all__ = [
     "default_snail_reason",
     "raw_count_signal",
     "raw_counts_line",
+    "LOG_TRANSFORMS",
+    "apply_log_transform",
 ]
 
 SNAIL_AGGREGATIONS = ("median", "mean", "auto")
@@ -49,6 +52,36 @@ METHOD_LABELS = {
     "quantile": "quantile (preprocessCore)",
     "fpkm": "FPKM (edgeR rpkm)",
 }
+
+# An optional log(x+1) applied to the normalized matrix (2026-12-06, user): after any of the five methods, never
+# before (every method takes raw counts). The pseudocount is 1, so a zero stays zero.
+LOG_TRANSFORMS = {  # a plain "log(x+1)" in a request means log2 (user, 2026-12-06)
+    "log2p1": "log2(x+1)",
+    "log1p": "ln(x+1) (natural log)",
+}
+
+
+def apply_log_transform(output_path: str | Path, kind: str) -> str:
+    """Replace the normalized matrix at `output_path` with log(x+1) (`log1p`) or log2(x+1) (`log2p1`) of it.
+
+    Returns the label written to the record. Raises ValueError on negative or non-finite values, which a
+    normalization of raw counts never writes."""
+    if kind not in LOG_TRANSFORMS:
+        raise ValueError(f"log transform must be one of {', '.join(LOG_TRANSFORMS)}; got {kind!r}.")
+    path = Path(output_path)
+    frame = pd.read_csv(path, sep="\t", index_col=0)
+    values = frame.to_numpy(dtype=float)
+    if (values < 0).any():
+        raise ValueError(f"the normalized matrix has {int((values < 0).sum())} negative values; log(x+1) needs "
+                         "non-negative values.")
+    logged = np.log1p(values) if kind == "log1p" else np.log2(values + 1.0)
+    if not np.isfinite(logged).all():
+        raise ValueError("log(x+1) produced non-finite values.")
+    pd.DataFrame(logged, index=frame.index, columns=frame.columns).to_csv(
+        path, sep="\t", index_label=frame.index.name or "gene", float_format="%.10g",
+    )
+    return LOG_TRANSFORMS[kind]
+
 
 # A matrix whose largest value is at most this, with mostly non-integer values, reads
 # as log-scale (log2 of counts rarely exceeds ~20). Reported as a stop, because SNAIL
@@ -69,6 +102,8 @@ class NormalizationInputs:
     groups: pd.Series | None = None
     lengths_path: Path | None = None
     lengths: pd.Series | None = None
+    batch_path: Path | None = None  # ComBat-seq's sample-to-batch file (2026-12-06)
+    batches: pd.Series | None = None
     errors: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -158,39 +193,49 @@ def _check_expression(frame: pd.DataFrame, inputs: NormalizationInputs, label: s
     inputs.expression = values
 
 
-def _read_groups(path: Path, samples: list[str], inputs: NormalizationInputs) -> None:
+def _sample_labels(path: Path, samples: list[str], inputs: NormalizationInputs, kind: str) -> pd.Series | None:
+    """A two-column (sample, <kind>) TSV with no header, as one label per expression sample; None after an error."""
     errors = inputs.errors
     try:
         table = pd.read_csv(path, sep="\t", header=None, dtype=str)
     except Exception as error:  # noqa: BLE001
-        errors.append(f"groups file could not be read as a tab-separated table: {error}")
-        return
+        errors.append(f"{kind}s file could not be read as a tab-separated table: {error}")
+        return None
     if table.shape[1] != 2:
         errors.append(
-            f"groups file must have exactly two tab-separated columns (sample, group) and no header; "
+            f"{kind}s file must have exactly two tab-separated columns (sample, {kind}) and no header; "
             f"found {table.shape[1]}."
         )
-        return
+        return None
     table = table.apply(lambda column: column.str.strip())
     if table.isna().any().any() or (table == "").any().any():
-        errors.append("groups file has empty sample or group cells.")
-        return
+        errors.append(f"{kind}s file has empty sample or {kind} cells.")
+        return None
     duplicated = table[0][table[0].duplicated()].unique()
     if len(duplicated):
-        errors.append("groups file lists a sample more than once: " + ", ".join(duplicated[:5]))
-        return
-    groups = pd.Series(table[1].values, index=table[0].values)
-    missing = [sample for sample in samples if sample not in groups.index]
+        errors.append(f"{kind}s file lists a sample more than once: " + ", ".join(duplicated[:5]))
+        return None
+    labels = pd.Series(table[1].values, index=table[0].values)
+    missing = [sample for sample in samples if sample not in labels.index]
     if missing:
         errors.append(
-            f"{len(missing)} expression samples have no group (first: {', '.join(missing[:5])}); "
-            "the groups file must name every sample column of the expression file."
+            f"{len(missing)} expression samples have no {kind} (first: {', '.join(missing[:5])}); "
+            f"the {kind}s file must name every sample column of the expression file."
         )
-        return
-    extra = [sample for sample in groups.index if sample not in set(samples)]
+        return None
+    extra = [sample for sample in labels.index if sample not in set(samples)]
     if extra:
-        inputs.notes.append(f"groups file names {len(extra)} samples not in the expression file; they are ignored.")
-    groups = groups.loc[samples]
+        inputs.notes.append(f"{kind}s file names {len(extra)} samples not in the expression file; they are ignored.")
+    return labels.loc[samples]
+
+
+def _read_groups(path: Path, samples: list[str], inputs: NormalizationInputs, snail: bool = True) -> None:
+    groups = _sample_labels(path, samples, inputs, "group")
+    if groups is None:
+        return
+    if not snail:  # kept as ComBat-seq's condition only (2026-12-06)
+        inputs.groups = groups
+        return
     sizes = groups.value_counts()
     inputs.notes.append(
         f"groups: {len(sizes)} ("
@@ -212,6 +257,31 @@ def _read_groups(path: Path, samples: list[str], inputs: NormalizationInputs) ->
             "related group or drop it."
         )
     inputs.groups = groups
+
+
+def _read_batches(path: Path, frame: pd.DataFrame, inputs: NormalizationInputs, method: str) -> None:
+    """ComBat-seq's batches, its condition (the groups file) and the design checks sva would stop on."""
+    from .batch_correction import batch_design_problems, non_integer_problem
+
+    if problem := non_integer_problem(frame):
+        inputs.errors.append(problem)
+        return
+    samples = list(frame.columns)
+    batches = _sample_labels(path, samples, inputs, "batch")
+    if batches is None:
+        return
+    if inputs.groups_path is not None and method != "snail":
+        _read_groups(inputs.groups_path, samples, inputs, snail=False)
+        inputs.notes.append(f"the groups file is ComBat-seq's condition to keep; {METHOD_LABELS[method]} does not "
+                            "read it.")
+    elif inputs.groups_path is not None:
+        _read_groups(inputs.groups_path, samples, inputs)
+    if inputs.errors:
+        return
+    errors, notes = batch_design_problems(batches, inputs.groups)
+    inputs.errors.extend(errors)
+    inputs.notes.extend(notes)
+    inputs.batches = batches
 
 
 def _read_lengths(path: Path, genes: list[str], inputs: NormalizationInputs) -> None:
@@ -258,8 +328,10 @@ def load_normalization_inputs(
     groups_file: str = "",
     method: str = "snail",
     lengths_file: str = "",
+    batch_file: str = "",
 ) -> NormalizationInputs:
-    """Read and check the expression matrix, SNAIL's optional groups file and FPKM's gene-lengths file."""
+    """Read and check the expression matrix, SNAIL's optional groups file, FPKM's gene-lengths file and ComBat-seq's
+    batch file (with a batch file, the groups file is ComBat-seq's condition to keep, under any method)."""
     inputs = NormalizationInputs()
     expression_path = _resolve_user_path(expression_file) if expression_file else None
     if expression_path is None or not expression_path.is_file():
@@ -275,13 +347,17 @@ def load_normalization_inputs(
     inputs.groups_path = groups_path
     lengths_path = _resolve_user_path(lengths_file) if lengths_file else None
     inputs.lengths_path = lengths_path
-    if output_path in {expression_path, groups_path, lengths_path} or normalization_record_path(output_path) in {
-        expression_path, groups_path, lengths_path,
-    }:
+    batch_path = _resolve_user_path(batch_file) if batch_file else None
+    inputs.batch_path = batch_path
+    if output_path in {expression_path, groups_path, lengths_path, batch_path} or normalization_record_path(
+            output_path) in {expression_path, groups_path, lengths_path, batch_path}:
         inputs.errors.append("output path must be different from the inputs.")
         return inputs
     if groups_path is not None and not groups_path.is_file():
         inputs.errors.append("groups file does not exist or is not a file.")
+        return inputs
+    if batch_path is not None and not batch_path.is_file():
+        inputs.errors.append("batch file does not exist or is not a file.")
         return inputs
     if method == "fpkm" and lengths_path is None:
         inputs.errors.append("FPKM needs a gene-lengths file (gene, length in bases); give its path.")
@@ -303,6 +379,13 @@ def load_normalization_inputs(
         inputs.lengths_path = None
     if method == "fpkm":
         _read_lengths(lengths_path, list(frame.index), inputs)
+    if batch_path is not None:  # reads the groups file too (ComBat-seq's condition, and SNAIL's groups)
+        _read_batches(batch_path, frame, inputs, method)
+        if method == "snail" and groups_path is None and not inputs.errors:
+            inputs.notes.append("no groups file: all samples form one group, so the result is a quantile "
+                                "normalization; give a sample-to-group file (tissue or condition) for SNAIL's "
+                                "group-aware smoothing.")
+        return inputs
     if method != "snail":
         if groups_path is not None:
             inputs.notes.append(f"the groups file is used only by SNAIL; {METHOD_LABELS[method]} ignores it.")
@@ -326,6 +409,8 @@ def normalization_input_report(
     aggregation: str = "median",
     method: str = "snail",
     lengths_file: str = "",
+    log_transform: str = "",
+    batch_file: str = "",
 ) -> tuple[str, bool, NormalizationInputs]:
     """A report of the input checks, whether they passed, and the loaded inputs."""
     if method not in NORMALIZATION_METHODS:
@@ -337,7 +422,12 @@ def normalization_input_report(
     if method == "snail" and aggregation not in SNAIL_AGGREGATIONS:
         lines.append(f"- error: aggregation must be one of {', '.join(SNAIL_AGGREGATIONS)}; got {aggregation!r}.")
         return "\n".join(lines), False, NormalizationInputs()
-    inputs = load_normalization_inputs(expression_file, output_file, groups_file, method, lengths_file)
+    if log_transform not in ("", "none", *LOG_TRANSFORMS):
+        lines.append(f"- error: log transform must be one of none, {', '.join(LOG_TRANSFORMS)}; got {log_transform!r}.")
+        return "\n".join(lines), False, NormalizationInputs()
+    inputs = load_normalization_inputs(expression_file, output_file, groups_file, method, lengths_file, batch_file)
+    if inputs.batch_path is not None:
+        lines.append(f"- first: ComBat-seq batch correction of the raw counts, then the normalization (batch file: {inputs.batch_path})")
     if inputs.expression_path is not None:
         lines.append(f"- expression: {inputs.expression_path}")
     if inputs.groups_path is not None:
@@ -352,6 +442,8 @@ def normalization_input_report(
         lines.append(f"- samples: {inputs.expression.shape[1]}")
     if method == "snail":
         lines.append(f"- tied values: {aggregation} aggregation")
+    if log_transform in LOG_TRANSFORMS:
+        lines.append(f"- then: {LOG_TRANSFORMS[log_transform]} of the normalized values")
     lines.extend(f"- note: {note}" for note in inputs.notes)
     lines.extend(f"- error: {error}" for error in inputs.errors)
     ok = not inputs.errors
@@ -381,7 +473,8 @@ def default_snail_reason(has_groups: bool) -> str:
 # with very different sample totals is pointed out, with the numbers, and normalizing first is offered.
 _RAW_WHOLE_SHARE = 0.99   # share of values that are whole numbers
 _RAW_MIN_MAX = 100.0      # a largest value below this is no count matrix worth flagging
-_RAW_TOTAL_RATIO = 1.5    # largest / smallest sample total
+_RAW_TOTAL_RATIO = 1.5    # largest / smallest sample total from which the line says depth differs (phase 6: no longer
+                          # a condition -- raw counts with similar depths were not recognised as raw counts)
 # Expected counts (RSEM expected_count) split reads shared between genes, so some values are fractional, but most
 # non-zero values stay whole numbers. Scaled or log values (CPM, TPM, FPKM, RLE/TMM-scaled counts, quantile, SNAIL)
 # are almost never exact whole numbers once zeros are set aside.
@@ -392,9 +485,10 @@ def raw_count_signal(expression_file: str):
     """A RawCountSignal when the matrix reads as raw counts with uneven sample totals, else None.
 
     Whole numbers (at least 99% of all values), or expected counts (at least half of the non-zero values whole
-    numbers, as in RSEM expected_count); none negative, a largest value of at least 100, and sample totals at least
-    1.5-fold apart. CPM, TPM, FPKM and every normalized output here have almost no whole non-zero values. Never
-    raises: an unreadable file gets no note (the workflow's own input check reports it).
+    numbers, as in RSEM expected_count); none negative, and a largest value of at least 100. The sample totals are
+    recorded, and the line says depth differs only when they are at least 1.5-fold apart (phase 6, 2026-12-01: before,
+    that was a condition, so raw counts with similar depths read as not raw counts). CPM, TPM, FPKM and every normalized
+    output here have almost no whole non-zero values. Never raises: an unreadable file gets no note.
     """
     from ..contracts.planning import RawCountSignal
 
@@ -416,7 +510,7 @@ def raw_count_signal(expression_file: str):
     if float(whole.mean()) < _RAW_WHOLE_SHARE and whole_share < _EXPECTED_WHOLE_SHARE:
         return None
     totals = matrix.sum(axis=0)
-    if float(totals.min()) <= 0 or float(totals.max() / totals.min()) < _RAW_TOTAL_RATIO:
+    if float(totals.min()) <= 0:
         return None
     return RawCountSignal(
         expression_file=expression_file, samples=int(matrix.shape[1]), max_value=float(matrix.max()),
@@ -435,10 +529,14 @@ def raw_counts_line(signal, workflow: str) -> str:
     effect = ("so the first components can separate the samples by sequencing depth rather than by biology"
               if workflow == "DIMENSION-REDUCTION" else  # 2026-11-30: PCA / t-SNE / UMAP place samples, not genes
               "so depth alone can make genes vary together across samples")
+    fold = signal.total_max / signal.total_min
+    depth = (f"In raw counts every gene of a sample scales with its sequencing depth, {effect}. "
+             if fold >= _RAW_TOTAL_RATIO else "")
     return (
         f"- {'Table' if workflow == 'DIMENSION-REDUCTION' else 'Expression'} values: look like raw counts -- {values}, "
         f"and the {signal.samples} sample totals range from {signal.total_min:,.0f} to {signal.total_max:,.0f} "
-        f"({signal.total_max / signal.total_min:.1f}-fold). In raw counts every gene of a sample scales with its "
-        f"sequencing depth, {effect}. "
-        f"'Normalize first' normalizes this matrix (SNAIL by default), then plans {workflow} on the normalized matrix."
+        f"({fold:.1f}-fold). {depth}"
+        f"'Normalize first' normalizes this matrix (SNAIL by default)"
+        + (", takes log2(x+1)" if workflow in AUTO_LOG_WORKFLOWS else "")
+        + f", then plans {workflow} on the normalized matrix."
     )

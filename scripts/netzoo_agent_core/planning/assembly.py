@@ -8,7 +8,7 @@ from workflow_registry import CODE_VALIDATION_STEPS, workflow_name
 
 from .context import _PlanningContext
 from ..contracts import InputBundleOption, InputEvidence, WorkflowPlan, WorkflowStep
-from ..data.normalization import METHOD_LABELS
+from ..data.normalization import LOG_TRANSFORMS, METHOD_LABELS
 
 __all__: list[str] = []
 
@@ -108,6 +108,10 @@ def _assemble_workflow_plan(
                 question = f"{toy_note}\n\n{question}"
             if decision.action == "normalize_expression" and decision.reason:
                 question = f"{decision.reason}\n\n{question}"  # the method, named before the inputs (2026-11-12)
+            batch = next((item.reason for item in evidence if item.field in ("batch_file", "metadata_file")
+                          and item.status == "missing"), None)
+            if batch:  # ComBat-seq without a batch file, colouring without a metadata table: what the file holds
+                question = question.replace("\n\nPlease provide", f"\n\n{batch}\n\nPlease provide", 1)
         return WorkflowPlan(
             workflow=workflow,
             objective=decision.reason,
@@ -254,7 +258,9 @@ def _assemble_workflow_plan(
         WorkflowStep(
             action=execution_action,
             purpose=(
-                f"Normalize the expression matrix with {METHOD_LABELS[decision.normalization_method or 'snail']}."
+                ("Correct batch effects with ComBat-seq, then n" if decision.batch_file else "N")
+                + f"ormalize the expression matrix with {METHOD_LABELS[decision.normalization_method or 'snail']}"
+                + (f", then take {LOG_TRANSFORMS[decision.log_transform]}." if decision.log_transform else ".")
                 if execution_action == "normalize_expression"
                 else "Build the motif and PPI priors with SPONGE." if execution_action == "build_priors"
                 else "Execute the requested NetZoo workflow."

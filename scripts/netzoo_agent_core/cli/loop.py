@@ -47,14 +47,25 @@ def run_cli(args) -> int:
         return result
     recorder_factory = None
     if presentation_mode == "state_machine" and not args.quiet:
-        # The terminal's step list (step_report.py): each step printed as it finishes, with what it
-        # found and on what basis, the way the desktop window shows it.
-        from ..presentation import enable_step_report, print_step_lines
         from ..server.broadcast_recorder import broadcast_recorder_factory
-        from ..step_report import StepReporter
 
-        enable_step_report()
-        recorder_factory = broadcast_recorder_factory(StepReporter(print_step_lines))
+        if getattr(args, "steps", False):
+            # Every step printed as it finishes, with what it found and on what basis (step_report.py).
+            from ..presentation import enable_step_report, print_step_lines
+            from ..step_report import StepReporter
+
+            enable_step_report()
+            recorder_factory = broadcast_recorder_factory(StepReporter(print_step_lines))
+        else:
+            # One entry per action, completed in place, under a status line, as Claude Code and Codex
+            # show their work (live_report.py); the full step list goes to .netzoo/step-logs/<run>.log.
+            from ..live_report import LiveReporter
+            from ..presentation import enable_live_report
+            from ..settings import PROJECT_ROOT
+
+            reporter = LiveReporter(log_root=PROJECT_ROOT / ".netzoo" / "step-logs", project_root=PROJECT_ROOT)
+            enable_live_report(reporter)
+            recorder_factory = broadcast_recorder_factory(reporter)
     runtime = (bootstrap_runtime(args, memory_runtime, policy, recorder_factory=recorder_factory)
                if recorder_factory else bootstrap_runtime(args, memory_runtime, policy))
     return run_conversation(args, runtime)

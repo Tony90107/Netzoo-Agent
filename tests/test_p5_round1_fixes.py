@@ -19,7 +19,6 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
 from netzoo_agent_core import session as session_module  # noqa: E402
 from netzoo_agent_core.contracts import AIMessage, TaskDecision, WorkflowPlan  # noqa: E402
-from netzoo_agent_core.contracts.capability_check import CheckedRequirement  # noqa: E402
 from netzoo_agent_core.engine.machine import ConversationMachine, Turn  # noqa: E402
 
 PAUSED_USAGE = {"input_tokens": 40000, "output_tokens": 2638, "total_tokens": 42638, "budget_tokens": 60000,
@@ -83,10 +82,5 @@ def test_an_input_wizard_answer_still_continues_the_paused_budget():
     machine = _machine(_waiting("run_lioness_dragon"), "omics_layer_1=data/rna.tsv")
     machine.next_action()
     assert machine.state.active_usage == PAUSED_USAGE and machine.state.pending_continuation.recheck is False
-
-
-def _near_miss_row():
-    return CheckedRequirement(quote="together with signed activating or repressing effects on its targets",
-                              kind="result", status="not_available", not_by=["giraffe.no_protein_level"])
 
 

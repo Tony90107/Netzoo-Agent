@@ -228,14 +228,15 @@ SCHEMA_DIGESTS = {
     # 2026-11-30 (PCA, t-SNE, UMAP on any table): optional code-owned table_file, reduction_method, observations,
     # n_components, perplexity and n_neighbors for reduce_dimensions; a chain step may be reduce_dimensions. All omitted
     # from dumps while unset, so every existing decision loads and dumps unchanged.
-    "TaskDecision": "f2b0981ec76c953930b5ecd37bbea76168635098a2d583f06056ea963793f2ed",  # stage 2 (2026-11-30): older-path fields removed
+    # 2026-12-06 (ComBat-seq): optional code-owned batch_file and batch_correction, omitted from dumps while unset.
+    "TaskDecision": "d0644478ae9af639b21247a96b54ff1c029a2a44a43f4b1b8c0475ccb9933b4e",
     # 2026-11-30: the action names gain reduce_dimensions (PCA, t-SNE, UMAP).
     "RouterDecision": "7172d96953fbe9b6f2343d9e93fa5d7a78c5e077f7f8eb74b56be5554c1e7973",
     "RequestedOutcome": "9be3f9457d9e5346db5ab185b4afe128039ca973e9e54dfb31b2748a5e7f567e",
     "OutcomeEvidence": "0b014a1f66f97681cbd4359aa7c00a9e8ed1edaf762b53a9bb70fe40c4662e6f",
     "OutcomeHypothesis": "67a1a3d39863756ea1ef20d3534a86cc82b4d78dd12acd3ad1268c44c14a1bbc",
     # 2026-11-05: WorkflowPlan.raw_counts (raw-count note before a workflow reads the matrix).
-    "WorkflowPlan": "8f4d999af958c4742d05eb1ae4cf7450fdeef366ad6b0336caaa02b4344eec95",
+    "WorkflowPlan": "d03e529d8b5873d7ba4d5093b91d7e582f160b4e22b85d9869c4c3e79bfafe25",  # phase 7 (2026-12-01): preference proposals removed
     "InputEvidence": "a02eac4efb7237a0a54188b6648f36300a35b555574554a2fccd0450bd804cda",
     "ToolExecutionResult": "5dc1715aafa8d1f284c7d7fb42ece1869317ea1af9ee7fd43cf5863360faebbc",
     "ProjectPolicySnapshot": "37eeddd90198d34b52903d119ac38b94400c5c5c13ab207a513586b11683616b",

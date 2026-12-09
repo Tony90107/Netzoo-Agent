@@ -40,9 +40,10 @@ def _expected_artifacts(decision: TaskDecision, action: str) -> list[str]:
     if action == "build_priors" and decision.output_dir:
         return [str(Path(decision.output_dir) / name) for name in ("motif_prior.tsv", "ppi_prior.tsv", "manifest.json")]
     if action == "reduce_dimensions" and decision.output_file:
-        from ..data.dimension_reduction import plot_path, record_path
+        from ..data.dimension_reduction import color_plot_paths, plot_path, record_path
 
-        return [decision.output_file, str(plot_path(decision.output_file)), str(record_path(decision.output_file))]
+        return [decision.output_file, str(plot_path(decision.output_file)),
+                *color_plot_paths(decision.output_file, decision.color_by), str(record_path(decision.output_file))]
     if action == "normalize_expression" and decision.output_file:
         return [decision.output_file, str(normalization_record_path(decision.output_file))]
     if action == "run_giraffe" and decision.output_file:
@@ -200,6 +201,18 @@ def structure_tool_result(
                 metrics["execution_markdown_log"] = execution_log
         except OSError as error:
             warning_lines.append(f"Execution Markdown log could not be written: {error}")
+    if persist_execution_log and status == "success" and action in ARTIFACT_WRITE_ACTIONS:
+        # Phase 6 (2026-12-01): every step that wrote files leaves a reproducibility record beside them.
+        from ..execution_log import _log_directory
+        from ..run_manifest import write_run_manifest
+
+        if (directory := _log_directory(decision)) is not None:
+            try:
+                metrics["run_manifest"] = write_run_manifest(
+                    decision, action=action, raw_output=raw_output, status=status, artifacts=artifacts,
+                    directory=directory, started_at=execution_started_at)
+            except OSError as error:
+                warning_lines.append(f"Run manifest could not be written: {error}")
     return ToolExecutionResult(
         action=action,
         status=status,

@@ -38,7 +38,8 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Build motif and PPI priors with SPONGE (human).")
     parser.add_argument("-o", "--output-dir", required=True)
     parser.add_argument("--tf-names", default="", help="comma-separated TF symbols; empty selects every vertebrate TF")
-    parser.add_argument("--jaspar-release", default="", help="e.g. JASPAR2024; empty takes the newest")
+    parser.add_argument("--jaspar-release", default="JASPAR2026",
+                        help="e.g. JASPAR2024; JASPAR2026 by default (pinned, phase 6 2026-12-01)")
     parser.add_argument("--genome-assembly", default=DEFAULTS["genome_assembly"], choices=ASSEMBLIES)
     parser.add_argument("--promoter-upstream", type=int, default=DEFAULTS["promoter_upstream"])
     parser.add_argument("--promoter-downstream", type=int, default=DEFAULTS["promoter_downstream"])

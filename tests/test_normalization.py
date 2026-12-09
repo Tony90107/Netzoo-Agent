@@ -224,7 +224,8 @@ class NormalizationRegistryTests(unittest.TestCase):
         self.assertEqual(
             executor_arguments("normalize_expression", decision),
             {"expression_file": "counts.tsv", "output_file": "norm.tsv", "groups_file": "", "snail_aggregation": "median",
-             "normalization_method": "snail", "gene_lengths_file": ""},
+             "normalization_method": "snail", "gene_lengths_file": "", "log_transform": "",
+             "log_choice": "", "batch_file": ""},
         )
 
     def test_unset_fields_do_not_change_decision_dumps(self):
@@ -542,16 +543,26 @@ class RawCountSignalTests(unittest.TestCase):
     def test_other_matrices_are_not_flagged(self):
         counts = _counts()
         counts.iloc[:, 0] *= 4
-        even = _counts().copy()
-        even.loc[:, :] = 500
         for frame in (
-            even,                                      # equal sample totals
             counts / counts.sum(axis=0) * 1e6 + 0.5,   # CPM-like, not whole numbers
             np.log2(counts + 1),                       # log scale
             counts - 10,                               # negative values
             counts.clip(upper=50),                     # largest value below 100
         ):
             self.assertIsNone(self.signal(frame))
+
+    def test_raw_counts_with_even_depths_are_still_raw_counts(self):
+        # Phase 6 (2026-12-01): the depth ratio no longer decides whether a matrix is raw counts; the line then says
+        # nothing about depth (before, equal totals read as "not raw counts" and normalizing was never offered).
+        even = _counts().copy()
+        even.loc[:, :] = 500
+        from netzoo_agent_core.data.normalization import raw_counts_line
+
+        signal = self.signal(even)
+        self.assertIsNotNone(signal)
+        line = raw_counts_line(signal, "PANDA")
+        self.assertIn("(1.0-fold)", line)
+        self.assertNotIn("sequencing depth", line)
 
     def test_cpm_and_log2_tpm_with_incidental_whole_numbers_are_not_flagged(self):
         counts = _counts().astype(float)

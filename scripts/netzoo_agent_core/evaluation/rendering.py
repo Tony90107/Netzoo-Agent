@@ -15,7 +15,7 @@ from ..contracts import (
 from ..outcomes import effective_results, terminal_failed
 from ..data.paths import _resolve_user_path
 from workflow_registry import workflow_name
-from ..data.normalization import METHOD_LABELS, default_snail_reason, raw_counts_line
+from ..data.normalization import LOG_TRANSFORMS, METHOD_LABELS, default_snail_reason, raw_counts_line
 from ..prior_request import sponge_plan_lines
 
 def render_plan_evaluation(evaluation: PlanEvaluationResult) -> str:
@@ -234,7 +234,7 @@ def render_compact_execution_response(
             }.get(item.status, item.status)
             method = (plan.decision or {}).get("normalization_method") or "snail"
             unused = plan.workflow == "NORMALIZE-EXPRESSION" and (
-                (item.field == "groups_file" and method != "snail")
+                (item.field == "groups_file" and method != "snail" and not (plan.decision or {}).get("batch_file"))
                 or (item.field == "gene_lengths_file" and method != "fpkm"))
             lines.append(
                 f"- {_compact_field_label(item.field)}: {item.value} [{source}]"
@@ -255,13 +255,37 @@ def render_compact_execution_response(
                 "need": f"chosen from your words: {quotes}",
                 "default": "the default: your request names no method and states no correction it needs",
             }.get(choice.get("source"), "")
+            if (plan.decision or {}).get("batch_file"):  # 2026-12-06: ComBat-seq first, on the raw counts
+                kept = any(item.field == "groups_file" for item in input_evidence)
+                lines.append("- First: ComBat-seq (sva) batch correction of the raw counts"
+                             + (", keeping the groups file as the biological condition" if kept else
+                                ", with no condition kept: every difference between batches is removed, even one "
+                                "that is biological; give a groups file (sample, group) to keep it")
+                             + f"; {METHOD_LABELS[chosen].split(' (')[0]} then normalizes its adjusted counts.")
             lines.append(f"- Method: {METHOD_LABELS[chosen]}" + (f" -- {why}" if why else ""))
+            if log := (plan.decision or {}).get("log_transform"):
+                from ..normalization_request import AUTO_LOG_NEXT
+
+                why = (AUTO_LOG_NEXT.get((plan.decision or {}).get("then_action"), "")
+                       if (plan.decision or {}).get("log_choice") == "auto" else "asked for in your request")
+                lines.append(f"- Then: {LOG_TRANSFORMS[log]} of the normalized values" + (f" -- {why}" if why else ""))
+                if chosen == "fpkm":  # 2026-12-06: what the pseudocount of 1 does on this scale
+                    lines.append("- Note: FPKM values below 1, common for lowly expressed genes, all end between 0 "
+                                 "and 1 after log2(x+1), so the differences among those genes shrink.")
             if choice.get("source") == "default" and chosen == "snail":
                 has_groups = any(item.field == "groups_file" for item in input_evidence)
                 lines.append(f"- Why SNAIL here: {default_snail_reason(has_groups)}")
         if plan.raw_counts is not None:
             lines.append(raw_counts_line(plan.raw_counts, plan.workflow))
+        from ..normalization_request import unlogged_input_line
 
+        if line := unlogged_input_line(plan):  # 2026-12-06: normalized here without the log step
+            lines.append(line)
+
+    if plan.workflow == "DIMENSION-REDUCTION" and (plan.decision or {}).get("color_by"):  # 2026-12-06
+        from ..dimred_request import color_plan_lines
+
+        lines.extend(["", "Colouring", *color_plan_lines(plan.decision or {})])
     if plan.workflow == "SPONGE-PRIORS":  # 2026-11-08: SPONGE takes no input file; its settings and the download
         lines.extend(["", "Settings", *sponge_plan_lines(plan.decision or {})])
     if plan.workflow == "SCORPION":  # 2026-11-10: the networks it builds, said, since they may be read from words
@@ -334,9 +358,12 @@ def render_compact_execution_response(
                      else _compact_field_label(item.field))
             lines.append(f"- {label}: {item.value}{suffix}")
             if plan.workflow == "DIMENSION-REDUCTION" and item.field == "output_file":  # 2026-11-30: plot and record
-                from ..data.dimension_reduction import plot_path, record_path
+                from ..data.dimension_reduction import color_plot_path, plot_path, record_path, split_color_by
 
-                lines += [f"- Scatter plot: {plot_path(item.value)}", f"- Run record: {record_path(item.value)}"]
+                lines += [f"- Scatter plot: {plot_path(item.value)}",
+                          *(f"- Scatter plot coloured by {column}: {color_plot_path(item.value, column)}"
+                            for column in split_color_by((plan.decision or {}).get("color_by") or "")),
+                          f"- Run record: {record_path(item.value)}"]
     from ..cli.chain_steps import PRODUCES, takes
 
     then = (plan.decision or {}).get("then_action")
@@ -405,20 +432,6 @@ def render_needs_input_response(plan: WorkflowPlan) -> str:
         "",
     ]
     lines.append(plan.question or _ui_text("Please provide the missing input paths."))
-    return "\n".join(lines)
-
-
-def render_preference_confirmation_response(plan: WorkflowPlan) -> str:
-    lines = [
-        _ui_text(
-            "No preference has been saved yet. Explicit confirmation is required."
-        ),
-        "",
-        _ui_text("Proposed long-term preferences:"),
-    ]
-    for proposal in plan.preference_proposals:
-        lines.append(f"- {proposal.key} = {proposal.value}")
-        lines.append(_ui_text("  Reason: ") + proposal.reason)
     return "\n".join(lines)
 
 

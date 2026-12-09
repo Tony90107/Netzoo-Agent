@@ -43,7 +43,7 @@ PLANNING_CASES = (
             reason="Explain PANDA.",
         ),
         "Explain PANDA.",
-        "af0b09e6fd61357b6d6d23e12a43a903ba9fb24185a607fc65c7ebe96e87774e",
+        "2ba884b9df3349793d83b2114b4ce9221189bca2006778588978809cfe5cbd67",
     ),
     (
         "retrieval",
@@ -56,7 +56,7 @@ PLANNING_CASES = (
             web_query="current PANDA references",
         ),
         "Search the web for current PANDA references.",
-        "f907aaca1ccb609a9bd3589e92092bb0360e1ee69017bc405d8b7901e84b4ba7",
+        "f3d6cab827df9f047ca812416d58a54dc24d25a32c5e6424a8578549ad3c1bf4",
     ),
     (
         "explicit_panda",
@@ -72,7 +72,7 @@ PLANNING_CASES = (
             "motif_file=data/study/motif.tsv ppi_file=data/study/ppi.tsv "
             "output_file=outputs/study/panda.tsv"
         ),
-        "9080b5248eb58a719d658da7dc8102dc33ea7171176329f5c044ef445ece6cfc",
+        "147daf5612151cdcf9c835afa90779c25a9522f70112a7745be5a0491a986c9d",
     ),
 )
 

@@ -124,9 +124,10 @@ _HELD = re.compile(r"(?<![\w.-])([A-Z][A-Z-]*)\.([a-z_]+)=([^;\n]+);")
 _PREP_FIELDS = {
     "SPONGE-PRIORS": ("sponge_tf_names", "jaspar_release", "genome_assembly", "promoter_upstream",
                       "promoter_downstream", "taxon", "sponge_blockers"),
-    "NORMALIZE-EXPRESSION": ("normalization_method", "snail_aggregation"),
+    "NORMALIZE-EXPRESSION": ("normalization_method", "snail_aggregation", "log_transform"),
     "DIMENSION-REDUCTION": ("reduction_method", "n_components", "perplexity", "n_neighbors", "observations",
-                            "scale_data", "seed", "groups_file", "table_file"),
+                            "scale_data", "seed", "groups_file", "table_file", "metadata_file", "color_by",
+                            "color_type"),
 }
 
 
@@ -155,6 +156,8 @@ def _prep_options(task: str, steps: list[str], needs_method: str | None = None) 
             continue
         for field in _PREP_FIELDS[step]:
             value = getattr(built, field, None)
+            if field == "log_transform" and getattr(built, "log_choice", None) != "asked":
+                continue  # an added log is decided again when that step is planned, by the step after it (2026-12-06)
             if field == "sponge_blockers":  # what the request's words rule out (or that they say the organism)
                 out[f"{step}.{field}"] = _BLOCKER_SEP.join(item.replace(";", ",") for item in value) if value else "none"
             elif value not in (None, [], ""):
@@ -228,10 +231,10 @@ def _chain_held(task: str, kept: frozenset[str]) -> dict[str, str]:
 
 def _do_decision(task: str, found, raw: dict, requirements):
     from ..contracts import TaskDecision
-    from ..contracts.capability_check import RunVerdict
+    from ..contracts.run_verdict import RunVerdict
     from ..contracts.normalization import NormalizationChoice
     from ..lean import plan_notes, prep_steps
-    from ..normalization_request import build_normalization_decision, method_named
+    from ..normalization_request import build_normalization_decision, method_named, with_log_choice
     from ..prior_request import build_prior_decision
 
     steps = found.steps
@@ -270,7 +273,7 @@ def _do_decision(task: str, found, raw: dict, requirements):
         else:
             decision = build_normalization_decision(task, method or "snail",
                                                     NormalizationChoice(source="named" if method else "default"))
-        decision = decision.model_copy(update={"then_action": then_action})
+        decision = with_log_choice(decision.model_copy(update={"then_action": then_action}), task)
     else:
         action = _action(first)
         decision = TaskDecision(action=action, in_scope=True, should_execute=True, intent_type="run_analysis",
@@ -291,6 +294,8 @@ def _do_decision(task: str, found, raw: dict, requirements):
     if first in _PREP_FIELDS:
         decision = _with_prep_options(task, decision, first)
     notes = plan_notes(task, [first], applied, raw) + setting_notes
+    notes += [f"Organism: human{rule.split('organism human', 1)[1]}." for rule in found.rules  # phase 7.5: its source
+              if rule.startswith("R3: organism human, as you stated")]
     notes += [f"This plan runs {first} only. {step} comes next: ask for it once {first} has finished."
               for step in later if step not in kept]  # the plan's own "Then" line says the steps it carries
     return decision.model_copy(update={"run_verdict": RunVerdict(
@@ -312,13 +317,13 @@ VERIFIED_RULES = frozenset({"R2", "R3", "R5", "R7", "R8", "R9", "R10"})
 reached the user with no reason). R6 is not here: its pick is the model's reading, so it names the user's words only."""
 
 
-def _declined(task: str, found, raw: dict, verified: bool) -> list:
+def _declined(task: str, found, raw: dict, verified: bool, quote: str = "") -> list:
     """A verified refusal keeps its reason line; the model's own refusal keeps only the request's words it names
-    (found in the request), so the reply says what could not be matched, never why."""
+    (found in the request), so the reply says what could not be matched, never why. `quote`: R20's part not done."""
     from ..contracts.core_decision import DeclinedPart
     from ..lean import _found
 
-    quote = found.decline_quote or raw.get("decline_quote", "")  # R6 names the result it found no workflow for
+    quote = quote or found.decline_quote or raw.get("decline_quote", "")  # R6 names the result no workflow gives
     quote = quote if _found(task, quote) else ""
     if verified:
         return [DeclinedPart(quote=quote, line=found.reply)]
@@ -343,7 +348,9 @@ def _decision(task: str, found, raw: dict, requirements, task_state):
     if found.kind == "DO":
         decision, notes = _do_decision(task, found, raw, requirements)
         evidence["lean"]["notes"] = notes
-        core = CoreDecision(kind="DO", workflows=found.steps, run_allowed=True, basis="lean", evidence=evidence)
+        partial = getattr(found, "partial_quote", "")  # R20: DO + partial, the rest named as not done
+        core = CoreDecision(kind="DO", workflows=found.steps, run_allowed=True, basis="lean", evidence=evidence,
+                            partial=bool(partial), declined=_declined(task, found, raw, False, partial) if partial else [])
         return decision.model_copy(update={"core": core})
     asking = found.kind == "ASK"
     decision = TaskDecision(
@@ -360,8 +367,50 @@ def _decision(task: str, found, raw: dict, requirements, task_state):
                             user_quote=unsure if _found(latest_words(task), unsure) else "")] if asking else [],
         declined=_declined(task, found, raw, evidence["lean"]["verified"]) if found.kind == "DECLINE" else [])
     if asking:
-        core = clarification_rounds(core, task_state)
+        core = _repeated(clarification_rounds(core, task_state), task_state)
+        if (core.evidence.get("lean") or {}).get("repeated"):
+            decision = decision.model_copy(update={"clarification_question": core.facts[0].question[:300]})
     return decision.model_copy(update={"core": core})
+
+
+def _same_question(one: str, other: str) -> bool:
+    """The same question in other words, by code: at least 80% of the content words shared (Jaccard), or equal text."""
+    import re as _re
+
+    from ..interpretation.task_answers import fold
+
+    words = [set(_re.findall(r"[a-z0-9]{3,}", fold(text))) for text in (one, other)]
+    if not all(words):
+        return fold(one) == fold(other)
+    return len(words[0] & words[1]) / len(words[0] | words[1]) >= 0.8
+
+
+def _repeated(core, task_state):
+    """Phase 7.2 (2026-12-01): a lean question this task already asked.
+
+    Answered before (a bound fact): it is not asked again; the reply quotes the answer and asks only whether it
+    changed or what is still unclear. Asked and still open: asked once more, saying so. The third round stays the
+    exhausted note (`clarification_rounds`). The model's question is kept in the evidence."""
+    from ..contracts.task_state import TaskState
+
+    if task_state is None or not core.facts:
+        return core
+    state = TaskState.model_validate(task_state) if isinstance(task_state, dict) else task_state
+    question = core.facts[0].question
+    answered = next((fact for fact in reversed(state.facts)
+                     if fact.status == "known" and _same_question(fact.question, question)), None)
+    lean = dict(core.evidence.get("lean") or {})
+    if answered is not None:
+        text = (f'You already answered this: "{answered.answer_quote}" (to: {answered.question}). If that has changed, '
+                "say what it is now; otherwise tell me what is still unclear. Nothing runs until then.")
+        lean.update(repeated="answered", model_question=question, question=text, reply=text)
+    elif any(_same_question(item.question, question) for item in [*state.pending, *state.asked]):
+        text = f"I asked this before and could not find the answer in your reply: {question}"
+        lean.update(repeated="open", model_question=question, question=text, reply=text)
+    else:
+        return core
+    facts = [core.facts[0].model_copy(update={"question": text}), *core.facts[1:]]
+    return core.model_copy(update={"facts": facts, "evidence": {**core.evidence, "lean": lean}})
 
 
 def _usage(state, calls: list[dict], context):
@@ -441,12 +490,24 @@ def _unread(context, state: dict, requirements, error: Exception) -> dict:
             "outcome_hypotheses": [], "capability_match": {}, "study_purpose": None}
 
 
+def _ledger_known(context, user_task: str) -> dict:
+    """What the research ledger holds for files the request names (phase 7.5); nothing when memory is off."""
+    from ..memory.ledger import known_organism
+    from ..switches import on
+
+    if not on("NETZOO_MEMORY") or not getattr(context, "profile_id", None):
+        return {}
+    organism = known_organism(context.profile_id, user_task)
+    return {"organism": organism} if organism else {}
+
+
 def classify_lean(context, state: dict, user_task: str) -> dict:
     """The classify node's result from the lean decider. A call that fails is tried once more after a short wait, and
     a second failure answers that the request could not be read (repair 4.1): the older path never answers for it."""
     from .. import lean
     from ..interpretation.request_requirements import read_request_requirements
     from ..lean import stated_settings
+    from ..lean.brief import conversation_brief
     from ..llm import latest_user_message
     from ..provider_config import llm_base_url
     from .context import record_event
@@ -467,7 +528,9 @@ def classify_lean(context, state: dict, user_task: str) -> dict:
                     user_task, _client(context), model,
                     max(getattr(context, "router_max_tokens", 0) or 0, lean_max_tokens(model)),
                     usage_extra="openrouter.ai" in llm_base_url(), plan_details=False,
-                    asked_steps=_asked_steps(state.get("task_state")))
+                    asked_steps=_asked_steps(state.get("task_state")),
+                    brief=conversation_brief(state.get("task_state")),  # phase 7.1
+                    known=_ledger_known(context, user_task))  # phase 7.5
                 break
             except Exception as error:  # noqa: BLE001 - recorded; tried once more, then answered as unread
                 failure = error

@@ -1,10 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 
 import { makeCard, makeOption, makeView } from "../../test-support/fixtures";
 import { emptySession, type SessionState } from "../../transport/session";
 import type { TraceEvent } from "../../transport/protocol";
-import { Conversation } from "./Conversation";
+import { Conversation, runImages } from "./Conversation";
 
 const baseTime = Date.parse("2026-10-14T10:00:00.000Z");
 
@@ -48,6 +48,13 @@ beforeAll(() => {
 });
 afterEach(() => { cleanup(); window.localStorage.clear(); });
 
+/** The folded "Show every step" list, where each step's findings are listed. */
+const stepList = (container: HTMLElement) => within(container.querySelector("details.turn-live__steps") as HTMLElement);
+/** The turn as shown: step lines, action groups and notes, each as its text. */
+const flow = (container: HTMLElement) => [...container.querySelectorAll(".turn-flow > *")].map((item) => item.textContent);
+const groups = (container: HTMLElement) => [...container.querySelectorAll(".turn-group")] as HTMLElement[];
+const openGroup = (group: HTMLElement) => fireEvent.click(group.querySelector(".turn-group__head") as HTMLElement);
+
 it("shows live source, decision, and tool steps before the answer, then keeps them for review", () => {
   const initial = session({
     busy: true,
@@ -60,11 +67,12 @@ it("shows live source, decision, and tool steps before the answer, then keeps th
     ],
   });
   const view = render(<Conversation session={initial} {...callbacks} />);
-  // Open while working, headed by the step in progress; bookkeeping steps stay out of the way.
+  // One live line says what is happening; every step is folded away; bookkeeping steps stay out of the way.
   expect(screen.getByText("Reading your request…")).toBeTruthy();
-  expect(screen.getByText("Reading your request")).toBeTruthy();
+  expect(flow(view.container)).toEqual(["Reading your request — to work out which workflow fits what you asked"]);
+  expect(stepList(view.container).getByText("Reading your request")).toBeTruthy();
   expect(screen.queryByText("Used project policy: /work/AGENTS.md")).toBeNull();
-  expect((view.container.querySelector("details.turn-activity") as HTMLDetailsElement).open).toBe(true);
+  expect((view.container.querySelector("details.turn-live__steps") as HTMLDetailsElement).open).toBe(false);
   // The step box says what is happening; the row under it keeps only Interrupt.
   expect(screen.queryByText("Checking inputs")).toBeNull();
   expect(screen.getByText("Interrupt")).toBeTruthy();
@@ -79,7 +87,7 @@ it("shows live source, decision, and tool steps before the answer, then keeps th
     trace: [
       ...initial.trace,
       event(5, "classify", "decision.recorded", { action: "run_panda", reason: "Network inference matches the requested output." }),
-      event(6, "plan", "plan.created", { workflow: "PANDA", status: "ready", evidence: [{ field: "expression_file", status: "provided", value: "data/expression.tsv" }] }),
+      event(6, "plan", "plan.created", { workflow: "PANDA", status: "ready", evidence: [{ field: "expression_file", status: "provided", value: "/work/data/expression.tsv" }] }),
       event(7, "execute_tool", "tool.started", { action: "web_search", purpose: "Retrieve method references", lookup: { query: "PANDA network method" } }),
       event(8, "execute_tool", "tool.completed", { action: "web_search", status: "success", summary: "Sources retrieved", source_refs: [{ title: "Method paper", url: "https://example.org/paper" }] }),
       event(9, "execute_tool", "tool.started", { action: "run_panda", purpose: "Infer a gene network" }),
@@ -93,25 +101,56 @@ it("shows live source, decision, and tool steps before the answer, then keeps th
   // The recorded choice is shown; the model's prose reason is not.
   expect(screen.getByText("Selected Run PANDA")).toBeTruthy();
   expect(screen.queryByText(/Network inference matches/)).toBeNull();
-  expect(screen.getByText("Ran web search and PANDA")).toBeTruthy();
-  expect(screen.getByText("Input · expression_file: data/expression.tsv (provided)")).toBeTruthy();
+  expect(stepList(view.container).getByText("Ran web search and PANDA")).toBeTruthy();
+  expect(screen.getByText("Input · expression_file: /work/data/expression.tsv (provided)")).toBeTruthy();
   expect(screen.getByText("web search started: Retrieve method references")).toBeTruthy();
   expect(screen.getByText("Run PANDA started: Infer a gene network")).toBeTruthy();
   expect(screen.getByText("Tool success: Sources retrieved")).toBeTruthy();
-  expect(screen.getByText("Search: PANDA network method")).toBeTruthy();
+  expect(screen.getAllByText("Search: PANDA network method")).toHaveLength(1); // the step list; its action is folded
   expect(screen.getByText("Tool success: Network file created")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Method paper" }).getAttribute("href")).toBe("https://example.org/paper");
   expect(screen.getByText("Result completed: Output validated")).toBeTruthy();
   const threadText = view.container.querySelector(".thread")?.textContent ?? "";
   expect(threadText.indexOf("Worked")).toBeLessThan(threadText.indexOf("Analysis is ready."));
-  // Folded into one line once the turn is done; opening it is the person's choice and sticks.
-  const card = view.container.querySelector("details.turn-activity") as HTMLDetailsElement;
+  // The turn's results stay, a summary closes it, and every step is one click away; opening it sticks.
+  expect(view.container.querySelector(".turn-live__summary strong")?.textContent).toMatch(/^Worked .*steps/);
+  // Each step opens with its line; what it found is written out; its actions are one folded group.
+  expect(flow(view.container)).toEqual([
+    "Read your request — to work out which workflow fits what you asked",
+    "Built a plan — to find each input the workflow needs",
+    "Plan: PANDA · readyexpression_file: data/expression.tsv (provided)",
+    "Ran web search and PANDA",
+    "Used 2 tools›",
+    "Checked the result",
+  ]);
+  const [tools] = groups(view.container);
+  expect(tools.querySelector(".turn-group__actions")).toBeNull();
+  openGroup(tools);
+  const actions = [...tools.querySelectorAll(".turn-act__title")].map((title) => title.textContent);
+  expect(actions).toEqual(["Web search", "Run PANDA"]);
+  fireEvent.click(tools.querySelectorAll(".turn-act__head")[1]);
+  expect(tools.querySelector(".turn-act__detail")?.textContent).toBe("✓ Network file created");
+  expect(view.container.querySelector(".turn-live__now")).toBeNull();
+  const card = view.container.querySelector("details.turn-live__steps") as HTMLDetailsElement;
   expect(card.open).toBe(false);
-  expect(card.querySelector("summary")?.textContent).toMatch(/^Worked .*steps/);
   card.open = true;
   fireEvent(card, new Event("toggle"));
   view.rerender(<Conversation session={{ ...completed, entries: [...completed.entries, { kind: "notice", id: 3, text: "Saved", at: new Date(baseTime + 14_000).toISOString() }] }} {...callbacks} />);
   expect(card.open).toBe(true);
+});
+
+it("says it is starting, with the seconds since the message, until the run records its first event", () => {
+  const view = render(<Conversation session={session({ busy: true, trace: [] })} {...callbacks} />);
+  expect(view.container.querySelector(".thread__progress .turn-live__now-text")?.textContent).toBe("Starting…");
+  expect(view.container.querySelector(".thread__progress .turn-live__elapsed")).toBeTruthy();
+  // An earlier turn's events (recorded before this message) do not count as this turn starting.
+  const earlier = { ...event(1, "cli", "run.finished", { status: "completed" }), occurred_at: new Date(baseTime - 5000).toISOString() };
+  view.rerender(<Conversation session={session({ busy: true, trace: [earlier] })} {...callbacks} />);
+  expect(view.container.querySelector(".thread__progress .turn-live__now-text")?.textContent).toBe("Starting…");
+  // Once the run is running, its own status line takes over and this row keeps only Interrupt.
+  view.rerender(<Conversation session={session({ busy: true, trace: [event(2, "cli", "run.started"), event(3, "classify", "node.started")] })} {...callbacks} />);
+  expect(view.container.querySelector(".thread__progress .turn-live__now")).toBeNull();
+  expect(view.container.querySelector(".turn-live__now-text")?.textContent).toBe("Reading your request…");
 });
 
 it("does not turn arbitrary trace payloads into visible model reasoning", () => {
@@ -121,7 +160,7 @@ it("does not turn arbitrary trace payloads into visible model reasoning", () => 
     event(3, "classify", "routing.internal_detail", { private_reasoning: "hidden analysis text" }),
   ] })} {...callbacks} />);
 
-  expect(screen.getByText("Reading your request")).toBeTruthy();
+  expect(screen.getAllByText("Reading your request")).toHaveLength(2); // the step line + the step list
   expect(screen.queryByText("hidden analysis text")).toBeNull();
 });
 
@@ -151,7 +190,7 @@ it("explains a method-only run from its recorded routing decisions", () => {
   expect(screen.getByText("Registry result: ambiguous; no workflow selected")).toBeTruthy();
   expect(screen.getByText("The stated preferences did not resolve the workflow choice")).toBeTruthy();
   expect(screen.getByText("Model · 1 call")).toBeTruthy();
-  expect(screen.getByText("Reply in the conversation; no workflow is run")).toBeTruthy();
+  expect(screen.getAllByText("Reply in the conversation; no workflow is run")).toHaveLength(2); // result line + step
   expect(screen.queryByText(/seeking guidance on methods/)).toBeNull();
   expect(screen.getByText("Response path: no workflow execution planned")).toBeTruthy();
 });
@@ -197,7 +236,7 @@ it("names the models a step used, by the part of the request each call read", ()
   ] })} {...callbacks} />);
 
   expect(screen.getByText("gpt-4o-mini · 3 calls (read the request ×2, check the stated facts) · 2,500 tokens · 1 retried")).toBeTruthy();
-  expect(screen.getByText("Decision: ask you for what is still missing")).toBeTruthy();
+  expect(screen.getAllByText("Decision: ask you for what is still missing").length).toBeGreaterThan(1);
   expect(screen.getByText("Waiting for you · 4.2 s · 1 step · 3 model calls")).toBeTruthy();
 });
 
@@ -220,30 +259,52 @@ it("names an input check in words, not by its action name", () => {
     event(6, "cli", "run.finished", { status: "failed" }),
   ] })} {...callbacks} />);
 
-  expect(screen.getByText("Checked the input files")).toBeTruthy();
+  expect(screen.getAllByText("Checked the input files")).toHaveLength(2); // the step line + the step list
+  expect(groups(document.body)[0].textContent).toBe("Used 1 tool · 1 failed›");
   expect(screen.getByText(/^Failed at "Checked the input files"/)).toBeTruthy();
+  expect(screen.getByText("Problem: Check the input files: Failed")).toBeTruthy();
 });
 
-it("says which model call a running step is waiting on, and lists sub-steps as they finish", () => {
+it("shows each model call as an entry while it runs, under a status line naming the step", () => {
   const live = (extra: TraceEvent[]) => session({ busy: true, trace: [
     event(1, "cli", "run.started"),
     event(2, "classify", "node.started"),
-    event(3, "llm", "llm.started", { role: "semantic_interpreter", model: "openai/gpt-4o-mini", label: "reading the request" }),
+    event(3, "classify", "llm.started", { role: "lean", model: "x/particle-1", label: "deciding which workflow fits" }),
+    event(4, "classify", "llm.started", { role: "lean", model: "x/particle-1", label: "reading what you want to get" }),
     ...extra,
   ] });
   const view = render(<Conversation session={live([])} {...callbacks} />);
-  expect(screen.getByText("Reading your request — reading the request…")).toBeTruthy();
-  expect(screen.getByText("Reading the request…")).toBeTruthy();
+  // While it runs, the running group is open, each call in it with a spinner.
+  const entry = (title: string) => [...view.container.querySelectorAll(".turn-act")].find((item) => item.querySelector(".turn-act__title")?.textContent === title);
+  expect(groups(view.container)[0].className).toContain("is-running");
+  expect(groups(view.container)[0].querySelector(".turn-group__title")?.textContent).toBe("Made 2 model calls");
+  expect(entry("Deciding which workflow fits")?.className).toContain("is-running");
+  expect(entry("Reading what you want to get")?.className).toContain("is-running");
+  expect(view.container.querySelector(".turn-live__now-text")?.textContent).toBe("Reading your request…");
 
   view.rerender(<Conversation session={live([
-    event(4, "classify", "routing.semantic_interpretation_accepted", {}),
-    event(5, "llm", "llm.started", { role: "capability_check", model: "openai/gpt-4o-mini", label: "checking what the methods can do" }),
+    event(5, "classify", "llm.returned", { label: "reading what you want to get", duration_ms: 3200, tokens: 1204 }),
   ])} {...callbacks} />);
-  expect(screen.getByText("Read what you asked for")).toBeTruthy();
-  expect(screen.getByText("Reading your request — checking what the methods can do…")).toBeTruthy();
-  expect(screen.getByText("Checking what the methods can do…")).toBeTruthy();
-  // The call is attributed to the running step, never shown as a step of its own.
-  expect(view.container.querySelectorAll(".turn-activity__stage")).toHaveLength(1);
+  expect(entry("Reading what you want to get")?.className).toContain("is-done");
+  expect(entry("Reading what you want to get")?.querySelector(".turn-act__meta")?.textContent).toBe("3.2 s");
+  fireEvent.click(entry("Reading what you want to get")!.querySelector(".turn-act__head")!);
+  expect(entry("Reading what you want to get")?.querySelector(".turn-act__detail")?.textContent).toBe("Model: particle-13.2 s · 1,204 tokens");
+  expect(entry("Deciding which workflow fits")?.className).toContain("is-running");
+
+  // Once the step is done, the group folds; the person can open it again.
+  view.rerender(<Conversation session={{ ...live([
+    event(5, "classify", "llm.returned", { label: "reading what you want to get", duration_ms: 3200, tokens: 1204 }),
+    event(6, "classify", "llm.returned", { label: "deciding which workflow fits", duration_ms: 5100, tokens: 2310 }),
+    event(7, "classify", "core.decision", { kind: "DO", basis: "run", workflows: ["PANDA"] }),
+    event(8, "classify", "node.finished", { duration_ms: 5200 }),
+    event(9, "cli", "run.finished", { status: "completed" }),
+  ]), busy: false }} {...callbacks} />);
+  expect(flow(view.container)).toEqual([
+    "Read your request — to work out which workflow fits what you asked5.2 s",
+    "Made 2 model calls›",
+    "Decision: prepare a run of PANDA",
+  ]);
+  expect(view.container.querySelector(".turn-group__actions")).toBeNull();
 });
 
 it("words a decision by how the methods deliver, calling only a run a run", () => {
@@ -255,9 +316,9 @@ it("words a decision by how the methods deliver, calling only a run a run", () =
     event(5, "cli", "run.finished", { status: "completed" }),
   ] });
   const view = render(<Conversation session={decided({ kind: "DO", basis: "results_given", workflows: ["LIONESS-PANDA", "LIONESS-PUMA"] })} {...callbacks} />);
-  expect(screen.getByText("Decision: LIONESS-PANDA, LIONESS-PUMA can give what you asked for")).toBeTruthy();
+  expect(screen.getAllByText("Decision: LIONESS-PANDA, LIONESS-PUMA can give what you asked for").length).toBeGreaterThan(1);
   view.rerender(<Conversation session={decided({ kind: "DO", basis: "run", workflows: ["PANDA"] })} {...callbacks} />);
-  expect(screen.getByText("Decision: prepare a run of PANDA")).toBeTruthy();
+  expect(screen.getAllByText("Decision: prepare a run of PANDA").length).toBeGreaterThan(1);
 });
 
 it("shows what the request was understood as, with the words each value rests on", () => {
@@ -275,11 +336,12 @@ it("shows what the request was understood as, with the words each value rests on
     event(5, "cli", "run.finished", { status: "completed" }),
   ] })} {...callbacks} />);
 
-  expect(screen.getByText("Understood: a regulatory network, one per sample, regulators: TFs")).toBeTruthy();
-  expect(screen.getByText(/“one regulatory network per sample” → one per sample/)).toBeTruthy();
-  expect(screen.getByText(/Not stated, inferred: regulators: TFs/)).toBeTruthy();
-  expect(screen.getByText(/“want one regulatory network” → you want to build it/)).toBeTruthy();
-  expect(screen.getByText(/“expression matrix” → input: an expression matrix/)).toBeTruthy();
+  expect(screen.getAllByText("Understood: a regulatory network, one per sample, regulators: TFs")).toHaveLength(2);
+  // Written out between the groups, with the words each value rests on (and again in the step list).
+  expect(screen.getAllByText(/“one regulatory network per sample” → one per sample/)).toHaveLength(2);
+  expect(screen.getAllByText(/Not stated, inferred: regulators: TFs/)).toHaveLength(2);
+  expect(screen.getAllByText(/“want one regulatory network” → you want to build it/)).toHaveLength(2);
+  expect(screen.getAllByText(/“expression matrix” → input: an expression matrix/)).toHaveLength(2);
 });
 
 it("gives each check its finding and basis, and leaves out a not-available with no basis", () => {
@@ -308,8 +370,8 @@ it("gives each check its finding and basis, and leaves out a not-available with 
   expect(screen.getByText(/Methods weighed: LIONESS-PANDA/)).toBeTruthy();
   expect(screen.getByText(/2 possible questions not asked: the check did not read these words as the user being unsure/)).toBeTruthy();
   expect(screen.getByText("Independent check: decision kept; it read the request as DO (84%)")).toBeTruthy();
-  expect(screen.getByText(/Will ask: “Did you mean PANDA's result\?”/)).toBeTruthy();
-  expect(screen.getByText(/Rule: “Infer an aggregate TF-to-gene regulatory network with PANDA.”/)).toBeTruthy();
+  expect(screen.getAllByText(/Will ask: “Did you mean PANDA's result\?”/)).toHaveLength(2); // under the decision + step list
+  expect(screen.getAllByText(/Rule: “Infer an aggregate TF-to-gene regulatory network with PANDA.”/)).toHaveLength(2);
 });
 
 it("lists a tool's problems, outputs and log under it", () => {
@@ -323,6 +385,132 @@ it("lists a tool's problems, outputs and log under it", () => {
     event(6, "cli", "run.finished", { status: "completed" }),
   ] })} {...callbacks} />);
 
-  expect(screen.getByText(/Output: outputs\/panda.tsv/)).toBeTruthy();
+  expect(screen.getAllByText(/Output: outputs\/panda.tsv/)).toHaveLength(1); // the step list; its action is folded
   expect(screen.getByText(/Log: .netzoo\/logs\/run_panda-1.log/)).toBeTruthy();
+  openGroup(groups(document.body)[0]);
+  fireEvent.click(document.querySelector(".turn-act__head")!);
+  expect(document.querySelector(".turn-act__detail")?.textContent)
+    .toBe("✓ Network writtenOutput: outputs/panda.tsvLog: .netzoo/logs/run_panda-1.log");
+});
+
+it("finds the images a run's successful tools wrote, and shows them under the run", async () => {
+  const trace = [
+    event(1, "cli", "run.started"),
+    event(2, "execute", "tool.completed", { status: "success", artifacts: ["/work/outputs/run/pca.png", "outputs/run/table.tsv", "outputs/run/pca.png"] }),
+    event(3, "execute", "tool.completed", { status: "dry_run", artifacts: ["outputs/run/planned.png"] }),
+    event(4, "execute", "tool.completed", { status: "success", superseded: true, artifacts: ["outputs/run/old.png"] }),
+    event(5, "execute", "tool.completed", { status: "success", artifacts: ["../secret.png", "outputs/run/umap.JPG"] }),
+    event(6, "cli", "run.finished", { status: "completed" }),
+  ];
+  expect(runImages(trace, "run-1")).toEqual(["outputs/run/pca.png", "outputs/run/umap.JPG"]);
+  expect(runImages(trace, "run-2")).toEqual([]);
+
+  const fetchMock = vi.fn(async () => new Response(new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" })));
+  vi.stubGlobal("fetch", fetchMock);
+  const onOpenOutputs = vi.fn();
+  try {
+    render(<Conversation {...callbacks} session={session({ trace })} onOpenOutputs={onOpenOutputs}
+      config={{ token: "t", port: 1, baseUrl: "http://daemon", socketUrl: "ws://daemon" }} />);
+    expect(await screen.findByRole("img", { name: "pca.png" })).toBeTruthy();
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe("http://daemon/v1/files/image?path=outputs%2Frun%2Fpca.png");
+    fireEvent.click(screen.getByRole("button", { name: /umap\.JPG/ }));
+    expect(onOpenOutputs).toHaveBeenCalledWith(["outputs/run/umap.JPG"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("opens a running command to its newest output line, then folds it to the command and the end of its output", () => {
+  const base = [
+    event(1, "cli", "run.started"),
+    event(2, "execute_tool", "node.started"),
+    event(3, "execute_tool", "tool.started", { action: "run_panda" }),
+    event(4, "execute_tool", "file.read", { label: "expression", path: "data/expr.tsv", rows: 1000, columns: 50 }),
+    event(5, "execute_tool", "tool.command", { command: "python -m panda --e data/expr.tsv", cwd: "work", dry_run: false }),
+    event(6, "execute_tool", "tool.output", { line: "iteration 3 hamming 0.02", stream: "stdout" }),
+  ];
+  const view = render(<Conversation session={session({ busy: true, trace: base })} {...callbacks} />);
+  const tool = () => view.container.querySelector(".turn-act")!;
+  // While it runs: the group and the command are open, the newest line it printed under the command.
+  expect(groups(view.container)[0].querySelector(".turn-group__title")?.textContent).toBe("Ran 1 command");
+  expect(tool().className).toContain("is-running");
+  expect(tool().querySelector(".turn-act__detail")?.textContent)
+    .toBe("Read data/expr.tsv (1,000 rows × 50 columns)in work$ python -m panda --e data/expr.tsviteration 3 hamming 0.02");
+  expect(view.container.querySelector(".turn-live__now-text")?.textContent).toBe("Running PANDA…");
+
+  view.rerender(<Conversation session={session({ busy: false, view: makeView(), trace: [...base,
+    event(7, "execute_tool", "tool.exited", { exit_code: 0, duration_ms: 2500, output: "iteration 3 hamming 0.02\nconverged", errors: "", timed_out: false }),
+    event(8, "execute_tool", "tool.completed", { action: "run_panda", status: "success", summary: "Network built", artifacts: ["outputs/panda.tsv"] }),
+    event(9, "execute_tool", "node.finished", { duration_ms: 3000 }),
+    event(10, "cli", "run.finished", { status: "completed" }),
+  ] })} {...callbacks} />);
+  expect(flow(view.container)).toEqual(["Ran PANDA3.0 s", "Ran 1 command›"]);
+  expect(tool()).toBeNull();
+  openGroup(groups(view.container)[0]);
+  expect(tool().className).toContain("is-done");
+  expect(tool().querySelector(".turn-act__meta")?.textContent).toBe("2.5 s");
+  fireEvent.click(tool().querySelector(".turn-act__head")!);
+  expect(tool().querySelector(".turn-cmd__line")?.textContent).toBe("$ python -m panda --e data/expr.tsv");
+  expect(tool().querySelector(".turn-cmd__output")?.textContent).toBe("iteration 3 hamming 0.02\nconverged");
+  expect(tool().querySelector(".turn-act__lines")?.textContent).toBe("✓ Network builtOutput: outputs/panda.tsv");
+  expect(view.container.querySelector(".turn-live__summary")?.textContent).toContain("Outputs: outputs/panda.tsv");
+  expect(view.container.querySelector(".turn-live__now")).toBeNull();
+});
+
+it("shows a command that failed by its exit code, and one prepared but not run as such", () => {
+  const view = render(<Conversation session={session({ busy: false, view: makeView(), trace: [
+    event(1, "cli", "run.started"),
+    event(2, "execute_tool", "node.started"),
+    event(3, "execute_tool", "tool.started", { action: "run_panda" }),
+    event(4, "execute_tool", "tool.command", { command: "python a.py", cwd: "", dry_run: false }),
+    event(5, "execute_tool", "tool.exited", { exit_code: 2, duration_ms: 100, output: "", errors: "No such file", timed_out: false }),
+    event(6, "execute_tool", "tool.command", { command: "python b.py", cwd: "", dry_run: true }),
+    event(7, "execute_tool", "tool.completed", { action: "run_panda", status: "failed", summary: "Command failed" }),
+    event(8, "execute_tool", "node.finished", { duration_ms: 300 }),
+    event(9, "cli", "run.finished", { status: "failed" }),
+  ] })} {...callbacks} />);
+  const [group] = groups(view.container);
+  expect(group.querySelector(".turn-group__title")?.textContent).toBe("Ran 2 commands · 1 failed");
+  openGroup(group);
+  fireEvent.click(group.querySelector(".turn-act__head")!);
+  const commands = [...group.querySelectorAll(".turn-cmd")].map((command) => command.textContent);
+  expect(commands).toEqual(["$ python a.pyNo such fileExit code 2", "Prepared, not run$ python b.py"]);
+});
+
+it("folds many files read in a row into one entry", () => {
+  const reads = Array.from({ length: 120 }, (_, index) => event(3 + index, "classify", "file.read",
+    { label: "expression", path: `data/set-${index % 22}/file-${index % 66}.tsv`, rows: 5, columns: 2 }));
+  const view = render(<Conversation session={session({ busy: true, trace: [
+    event(1, "cli", "run.started"), event(2, "classify", "node.started"), ...reads] })} {...callbacks} />);
+  const [group] = groups(view.container);
+  expect(group.querySelector(".turn-group__title")?.textContent).toBe("Read 66 files");
+  const actions = group.querySelectorAll(".turn-act");
+  expect(actions).toHaveLength(1);
+  expect(actions[0].querySelector(".turn-act__title")?.textContent).toBe("Read 66 files in 22 folders");
+  fireEvent.click(actions[0].querySelector(".turn-act__head")!);
+  const files = [...actions[0].querySelectorAll(".turn-act__files li")].map((item) => item.textContent);
+  expect(files).toHaveLength(41);
+  expect(files[0]).toBe("Read data/set-0/file-0.tsv (5 rows × 2 columns)");
+  expect(files[40]).toBe("…and 26 more");
+});
+
+it("shows files looked at before a model call as their own entry, and times the call", () => {
+  const view = render(<Conversation session={session({ busy: true, trace: [
+    event(1, "cli", "run.started"),
+    event(2, "plan", "node.started"),
+    event(3, "plan", "file.read", { label: "preview", path: "data/toy/expr.txt", preview: true }),
+    event(4, "plan", "file.read", { label: "preview", path: "data/toy/motif.txt", preview: true }),
+    event(5, "llm", "llm.started", { role: "input_content_mapper", label: "matching file contents to inputs" }),
+    event(6, "plan", "llm.completed", { role: "input_content_mapper", duration_ms: 3420, total_tokens: 8173 }),
+    event(7, "plan", "file.read", { label: "expression", path: "data/toy/expr.txt", rows: 10, columns: 3 }),
+  ] })} {...callbacks} />);
+  const [group] = groups(view.container);
+  expect(group.querySelector(".turn-group__title")?.textContent).toBe("Looked at 2 files, made 1 model call, read 1 file");
+  const actions = [...group.querySelectorAll(".turn-act")].map((action) =>
+    [action.querySelector(".turn-act__title")?.textContent, action.querySelector(".turn-act__meta")?.textContent]);
+  expect(actions).toEqual([
+    ["Looked at 2 files", ""],
+    ["Matching file contents to inputs", "3.4 s"],
+    ["Read data/toy/expr.txt", ""],
+  ]);
 });

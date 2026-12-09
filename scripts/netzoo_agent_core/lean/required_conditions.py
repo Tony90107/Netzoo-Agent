@@ -111,6 +111,23 @@ def sponge_asked(task: str, steps: list[str]) -> bool:
     return "SPONGE-PRIORS" in steps and bool(_BUILD_WORDS.search(task) or prior_requested(task))
 
 
+_REGULATORY = (r"\bregulatory\s+networks?\b|\bTF[- ]?(?:to[- ])?(?:gene|target)s?\b|\bLIONESS[- ](?:PANDA|PUMA)\b"
+               r"|\bPANDA\b|\bSCORPION\b|調控網路")
+_COEXPRESSION = r"co-?expression|gene[- ]?gene|gene1|共表現"
+
+
+def regulatory_stated(task: str) -> bool:
+    """R15's `regulatory` condition stated in words code can check (2026-12-06, C4: "per-patient regulatory networks
+    from LIONESS" was asked "which kind are yours?"): a clause without negation names TF-to-gene regulatory networks,
+    and the request names no co-expression network anywhere. Bare "LIONESS" is not enough (LIONESS also makes
+    co-expression networks)."""
+    from .request_facts import _NEGATION, _RE, _clauses
+
+    if _RE.search(_COEXPRESSION, task, _RE.I):
+        return False
+    return any(_RE.search(_REGULATORY, part, _RE.I) and not _NEGATION.search(part) for part in _clauses(task))
+
+
 def conditions(task: str, raw: dict, steps: list[str]) -> list[str]:
     """The questions a DO plan's contracts need answered from the request (code, not the model)."""
     from . import _found, prep_steps
@@ -121,7 +138,7 @@ def conditions(task: str, raw: dict, steps: list[str]) -> list[str]:
     if "PORCUPINE" in steps:
         need.append("gmt")
         if nets and nets[0] == "PORCUPINE":
-            need += ["per_sample", "regulatory"]
+            need += ["per_sample"] + ([] if regulatory_stated(task) else ["regulatory"])
     count = raw.get("sample_count")
     if not (isinstance(count, int) and _found(task, raw.get("sample_count_quote", ""))):
         if "SCORPION" in steps and "PORCUPINE" in steps:

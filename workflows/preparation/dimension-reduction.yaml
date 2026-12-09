@@ -1,0 +1,21 @@
+# A preparation step (phase 8, 2026-12-01); see workflows/preparation/sponge.yaml for how these specs are checked.
+policy_version: 2
+kind: preparation
+workflow: DIMENSION-REDUCTION
+action: reduce_dimensions
+description: Place the samples (or rows) of a numeric table in two or more dimensions with PCA, t-SNE or UMAP.
+required_inputs: [table_file, output_file]
+optional_inputs: [groups_file, reduction_method, observations, n_components, perplexity, n_neighbors, seed, scale_data, metadata_file, color_by, color_type]
+defaults: {groups_file: "", reduction_method: pca, observations: auto, n_components: 2, perplexity: 0, n_neighbors: 0, seed: 0, scale_data: false, metadata_file: "", color_by: "", color_type: auto}
+produces: [coordinates table, plot, "<output>.dimred.json", "one plot per color_by column: <output stem>.color-<column>.png"]
+conventions:
+  - One plan runs one method (R19); the others can follow on the same table.
+  - The table needs at least two numeric columns and two rows, and at least two features that vary.
+  - Observations are the shorter axis unless the request says rows or columns.
+  - Coordinates are finite numbers.
+  - color_by columns come from metadata_file (a sample-id column plus the columns); each gets its own plot.
+  - A discrete column (text, or a few repeated whole numbers) gets one colour per category and a legend; a continuous one is z-scored over the points and drawn with a colour bar; color_type overrides the detected type.
+  - Points the metadata table lacks, or with no value, are counted, named and drawn grey; none is dropped.
+input_checks:
+  - text: "The table needs at least two numeric columns and two rows"
+    scope: file

@@ -41,6 +41,9 @@ class AgentBackend(Protocol):
 
     def is_live(self, session_id: str) -> bool: ...
 
+    def turn_running(self, session_id: str) -> bool:
+        """A worker is inside a turn (started, not yet finished)."""
+
     def subscribe(self, session_id: str, since: int = 0) -> tuple[asyncio.Queue, list[Envelope]]: ...
 
     def unsubscribe(self, session_id: str, subscriber: asyncio.Queue) -> None: ...
@@ -79,6 +82,12 @@ class EmbeddedBackend:
     def is_live(self, session_id: str) -> bool:
         return any(
             item["session_id"] == session_id and item["alive"] and not item["stopped"]
+            for item in self._supervisor.list_sessions()
+        )
+
+    def turn_running(self, session_id: str) -> bool:
+        return any(
+            item["session_id"] == session_id and item["alive"] and item.get("turn_running")
             for item in self._supervisor.list_sessions()
         )
 

@@ -54,6 +54,7 @@ RUN micromamba install -y -n netzoo-r -c conda-forge \
 # pybbi/bioframe/pyjaspar stack lives in an environment of its own so the agent's packages never move. Tested
 # 2026-11-08 (2.2.2; JASPAR2026 has 1,019 vertebrate CORE motifs).
 ARG SPONGE_VERSION=2.2.2
+ENV SPONGE_VERSION=${SPONGE_VERSION}
 RUN micromamba create -y -n netzoo-sponge -c conda-forge -c bioconda \
       python=3.12 pybbi=0.4.2 bioframe=0.8.0 pyjaspar=4.0.0 pandas=2.3.3 matplotlib-base=3.10 \
       scikit-learn=1.7.2 tqdm pyyaml requests \
@@ -67,19 +68,26 @@ ENV NETZOOPY_REF=${NETZOOPY_REF}
 RUN micromamba run -n netzoo git clone https://github.com/netZoo/netZooPy.git /opt/netZooPy \
     && micromamba run -n netzoo git -C /opt/netZooPy checkout "$NETZOOPY_REF"
 # Upstream master currently uses the imported os.path module instead of the
-# save_lioness_results(file=...) argument in LionessPuma. Patch only that method.
-RUN sed -i \
+# save_lioness_results(file=...) argument in LionessPuma. Patch only that method,
+# and fail the build when the patch no longer applies (phase 6, 2026-12-01).
+RUN grep -q 'path\.endswith' /opt/netZooPy/netZooPy/lioness/lioness_for_puma.py \
+    && sed -i \
     -e 's/path\.endswith/file.endswith/g' \
     -e 's/np\.savetxt(path/np.savetxt(file/g' \
     -e 's/path, self\.export_lioness_results/file, self.export_lioness_results/g' \
     -e 's/np\.save(path/np.save(file/g' \
-    /opt/netZooPy/netZooPy/lioness/lioness_for_puma.py
+    /opt/netZooPy/netZooPy/lioness/lioness_for_puma.py \
+    && ! grep -qE 'path\.endswith|path, self\.export_lioness_results|np\.save\(path' /opt/netZooPy/netZooPy/lioness/lioness_for_puma.py \
+    && grep -q 'file\.endswith' /opt/netZooPy/netZooPy/lioness/lioness_for_puma.py
 # Use Lioness' labeled export path directly instead of writing an extra
 # lioness_output/lioness.npy and then a second unlabeled file.
-RUN sed -i \
+RUN grep -q 'Lioness(panda_obj)' /opt/netZooPy/netZooPy/panda/run_panda.py \
+    && sed -i \
     -e 's/Lioness(panda_obj)/Lioness(panda_obj, export_filename=lioness_file)/' \
     -e '/lioness_obj\.save_lioness_results(lioness_file)/d' \
-    /opt/netZooPy/netZooPy/panda/run_panda.py
+    /opt/netZooPy/netZooPy/panda/run_panda.py \
+    && grep -q 'Lioness(panda_obj, export_filename=lioness_file)' /opt/netZooPy/netZooPy/panda/run_panda.py \
+    && ! grep -q 'lioness_obj\.save_lioness_results(lioness_file)' /opt/netZooPy/netZooPy/panda/run_panda.py
 # The pinned source checkout is the runtime of record. Install it into the
 # micromamba environment so its documented `netzoopy` console entry point is
 # available to the wrapper scripts.
@@ -108,6 +116,14 @@ RUN micromamba create -y -n netzoo-dimred -c conda-forge \
       python=3.12 numpy pandas=2.3.3 scikit-learn=1.7.2 umap-learn=0.5.7 matplotlib-base=3.10 \
     && micromamba clean -a -y \
     && /opt/conda/envs/netzoo-dimred/bin/python -c 'import sklearn, umap, matplotlib; print("dimred OK", sklearn.__version__, umap.__version__)'
+# ComBat-seq (sva; Zhang, Parmigiani & Johnson 2020): batch correction of raw counts, run before a normalization
+# (2026-12-06). An environment of its own: sva 3.58 needs limma 3.66 and edgeR 4.8, which would downgrade the pinned
+# edgeR 4.10.7 / limma 3.68.5 of netzoo-r (RLE/TMM/FPKM). Tested 2026-12-06.
+RUN micromamba create -y -n netzoo-combat -c conda-forge -c bioconda \
+      r-base=4.5.3 bioconductor-sva=3.58.0 r-jsonlite=2.0.0 \
+    && micromamba clean -a -y \
+    && /opt/conda/envs/netzoo-combat/bin/Rscript -e 'suppressPackageStartupMessages({library(sva); library(jsonlite)}); stopifnot(exists("ComBat_seq")); cat("ComBat-seq OK\n")'
+
 COPY docker/run-panda /usr/local/bin/run-panda
 COPY docker/run-panda-precomputed /usr/local/bin/run-panda-precomputed
 COPY docker/run-puma /usr/local/bin/run-puma

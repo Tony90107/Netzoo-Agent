@@ -7,7 +7,6 @@ from dataclasses import dataclass
 import re
 
 
-
 INPUT_PATTERNS = {
     # An exome assay named together with a dataset noun is the mutation matrix a
     # live round expected and the witnesses did not see, leaving the right tool
@@ -92,94 +91,6 @@ _COORDINATED_REGULATORY_ROLE_PAIR = re.compile(
     r"\bmi(?:cro)?[- ]?RNAs?\b)\s+regulation\s+of\s+(?P<target>\bgenes?\b)",
     re.I,
 )
-_GRANULARITY_PATTERNS = {
-    "aggregate": re.compile(
-        r"\b(?:aggregate|cohort[- ]wide|cohort[- ]level|population[- ]level)\b|"
-        r"\b(?:one|single|shared|common)\s+cohort\s+networks?\b|"
-        r"\b(?:one|single|shared|common)\s+(?:[\w-]+\s+){0,5}network\s+"
-        r"for\s+(?:the\s+)?(?:whole|entire)\s+(?:cohort|population)\b|"
-        r"\b(?:one|single|shared|common)\s+(?:cohort[- ]wide\s+)?network\s+"
-        r"(?:shared\s+)?(?:across|for)\s+(?:the\s+)?(?:whole|entire)\s+cohort\b|"
-        r"\bshared\s+(?:cohort[- ]wide\s+)?networks?\s+across\s+"
-        r"(?:the\s+)?(?:(?:whole|entire|all)\s+)?(?:cohort|population|patients?|samples?)\b|"
-        r"\b(?:one|single)\s+(?:[\w-]+\s+){0,3}network\s+shared\s+across\s+"
-        r"(?:the\s+)?(?:whole|entire)\s+(?:cohort|population)\b|"
-        # Chinese witnesses must reach a network noun, as every English one
-        # does: bare 整體 matched “整體突變負荷量” (overall mutation burden), and
-        # 單一 matched “單一樣本網路”, which is a single-*sample* network.
-        r"(?:整體|群體|族群)(?:層級|層次)|"
-        r"(?:整體|群體|族群)(?:的)?[^。！？!?;；\n，,]{0,8}(?:網路|網絡)|"
-        r"(?:整群|全體|所有)(?:的)?(?:病患|病人|患者|樣本)?"
-        r"[^。！？!?;；\n]{0,18}(?:共用|共同|合併|單一)(?:的)?"
-        r"[^。！？!?;；\n]{0,18}網路|"
-        r"(?:單一(?!(?:的)?(?:樣本|病患|病人|患者|個體))|共用|共同|合併成?)(?:的)?"
-        r"(?:整體|群體|族群|全體|整群)?(?:病患|病人|患者|樣本)?"
-        r"[^。！？!?;；\n]{0,16}網路",
-        re.I,
-    ),
-    "sample_specific": re.compile(
-        # Keep per-unit language attached to the output network. A phrase such
-        # as “per-patient expression matrices” is an input description, not a
-        # request for one network per patient. Log 292: “individual-specific
-        # networks … for every subject” named its scale yet read as unstated.
-        r"\b(?:sample|patient|subject|individual|person)[- ]specific\s+(?:[\w-]+\s+){0,5}networks?\b|"
-        # Log 298: the communities of each unit's network are a per-sample
-        # result too ("gene communities for each patient"). Log 300: modules
-        # again, now that a stated module result is a community assignment
-        # (`stated_field_restoration`); without that they tied the per-sample
-        # networks (Log 299).
-        r"\b(?:sample|patient|subject|individual|person)[- ]specific\s+(?:[\w-]+\s+){0,3}(?:communit(?:y|ies)|modules?)\b|"
-        r"\bper[- ](?:sample|patient|subject|person|individual)\s+(?:[\w-]+\s+){0,3}(?:communit(?:y|ies)|modules?)\b|"
-        r"\b(?:communit(?:y|ies)|modules?)\b(?:\s+[\w-]+){0,3}?\s+(?:separately\s+)?(?:for|in|within|inside)\s+"
-        r"(?:each|every)\s+(?:individual\s+)?(?:sample|patient|subject|person|individual)s?\b|"
-        r"\bper[- ](?:sample|patient|subject|person|individual)\s+"
-        r"(?:[\w<>/→-]+\s+){0,4}networks?\b|"
-        r"\b(?:separate|independently\s+estimated)\s+(?:[\w-]+\s+){0,3}networks?\s+"
-        r"for\s+(?:each|every)\s+(?:sample|patient|subject|person|individual)s?\b|"
-        r"\b(?:a\s+)?(?:separate|individual)\s+(?:[\w-]+\s+){0,6}networks?\s+"
-        r"for\s+(?:each|every)\s+(?:individual\s+)?(?:sample|patient|subject)s?\b|"
-        r"\b(?:one|a)\s+(?:(?:separate|independently|separately)\s+)?"
-        r"(?:[\w-]+\s+){0,5}network\s+"
-        r"(?:per\s+(?:sample|patient|subject)|for\s+(?:each|every)\s+"
-        r"(?:individual\s+)?(?:sample|patient|subject)s?)\b|"
-        # Also cover “for each individual ... their own network” and clauses
-        # that state the per-patient relation with a verb instead of naming a
-        # network noun (“estimate ... regulation ... separately in each
-        # patient”).
-        r"\bfor\s+(?:each|every)\s+(?:individual\s+)?"
-        r"(?:sample|patient|subject|person|individual)\b[^.;!?]{0,100}"
-        r"\b(?:their|its|one's)\s+own"
-        r"(?:\s+(?!and\b|but\b|then\b|while\b)[\w-]+){0,7}\s+networks?\b|"
-        r"\b(?:estimat\w*|infer\w*|construct\w*|build\w*|learn\w*)\b"
-        r"[^.;!?]{0,120}\b(?:network\w*|regulat\w*|interaction\w*)\b"
-        r"[^.;!?]{0,80}\bseparately\s+in\s+each\s+"
-        r"(?:individual\s+)?(?:sample|patient|subject|person)\b|"
-        r"\bnetworks?\s+(?:(?:estimated|inferred|constructed|built)\s+)?"
-        r"for\s+(?:each|every)\s+(?:individual\s+)?"
-        r"(?:sample|patient|subject|person|individual)s?\b|"
-        # Log 290: the unit first, then a construction verb and the network in
-        # the same sentence ("For each sample, build a ... network"). The verb
-        # keeps "for each patient, I have an expression matrix" an input.
-        r"\bfor\s+(?:each|every)\s+(?:individual\s+)?"
-        r"(?:sample|patient|subject|person|individual)s?\b\s*,?\s*"
-        r"(?:(?:i|we)\s+(?:want|need|would\s+like)\s+to\s+|please\s+)?"
-        r"(?:build|infer|construct|estimate|compute|create|make|derive|obtain|get)\w*\b"
-        r"[^.;!?]{0,80}\bnetworks?\b|"
-        # "The wiring differs from one patient to the next" states separate
-        # network results even when the user calls the output a picture rather
-        # than repeating the noun "network".
-        r"\b(?:network\w*|wiring|edges?|links?)\b"
-        r"[^.;!?]{0,120}\b(?:differ\w*|vary\w*|change\w*)\b"
-        r"[^.;!?]{0,60}\bfrom one (?:sample|patient|subject|individual) "
-        r"to (?:the )?next\b|"
-        # Bound to a network noun in the same clause: “每個樣本狀態的 TFA 矩陣”
-        # describes a per-sample matrix beside one aggregate network.
-        r"(?:每(?:一)?(?:個|位)|各個|逐一|每位|各位)"
-        r"(?:樣本|病患|病人|患者)(?:各自|個別|分別)?"
-        r"[^。！？!?;；\n，,]{0,20}(?:網路|網絡)",
-        re.I,
-    ),
-}
 
 
 # A request that names both granularities while saying it has not chosen one.
@@ -216,12 +127,6 @@ class RegulatoryRoleMention:
     regulator_type: str
     target_type: str
     entity_types: tuple[str, str]
-    text_span: str
-
-
-@dataclass(frozen=True)
-class GranularityMention:
-    granularity: str
     text_span: str
 
 
@@ -318,63 +223,6 @@ def _normalize_regulator(regulator_text: str) -> str:
         or regulator_text.startswith("transcription")
         or regulator_text == "轉錄因子"
     ) else "mirna"
-
-
-_UNIT_LEAD = re.compile(
-    r"^\s*for\s+(?:each|every)\s+(?:individual\s+)?(?:sample|patient|subject|person|individual)s?\s*$",
-    re.I,
-)
-
-
-def _unit_led_clauses(clauses):
-    """Rejoin "For each sample," with the clause it leads (Log 290).
-
-    The comma split keeps temporal scope per clause; a bare per-unit lead has
-    no scope of its own, and only together with the next clause does it say
-    what is built for each sample.
-    """
-    pending = None
-    for clause, scope in clauses:
-        if pending is not None:
-            clause, scope = f"{pending[0]}, {clause.lstrip()}", scope
-            pending = None
-        if _UNIT_LEAD.match(clause):
-            pending = (clause, scope)
-            continue
-        yield clause, scope
-    if pending is not None:
-        yield pending
-
-
-def granularity_mentions(task: str) -> tuple[GranularityMention, ...]:
-    """Return explicit, current output-granularity phrases.
-
-    These witnesses only quote a closed vocabulary value already present in
-    the request.  They do not infer granularity from a workflow name, input
-    shape, or conversational candidate.
-    """
-    mentions = []
-    for clause, scope in _unit_led_clauses(_scoped_clauses(task)):
-        if scope != "current":
-            continue
-        for granularity, pattern in _GRANULARITY_PATTERNS.items():
-            for match in pattern.finditer(clause):
-                negative = _NEGATED.search(clause[:match.start()])
-                if negative:
-                    # In "not decided between aggregate and sample-specific,"
-                    # not negates the decision, not either alternative.
-                    undecided = _UNDECIDED.search(clause)
-                    if not (
-                        undecided
-                        and undecided.start() <= negative.start()
-                        and negative.end() <= undecided.end()
-                    ):
-                        continue
-                mentions.append(GranularityMention(
-                    granularity=granularity,
-                    text_span=match.group(0),
-                ))
-    return tuple(mentions)
 
 
 def has_explicit_advice_intent(task: str) -> bool:

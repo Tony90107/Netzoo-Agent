@@ -56,6 +56,9 @@ ARTIFACT_WRITE_ACTIONS = frozenset(
 )
 
 
+from .output_checks import check_identifiers, check_npy, check_table_values, table_ids  # noqa: E402
+
+
 def _readable_nonempty_file(path: Path, label: str, errors: list[str]) -> bool:
     if not path.is_file():
         errors.append(f"{label} is missing or not a regular file: {path}")
@@ -114,6 +117,28 @@ def _validate_numeric_network(
         errors.append(f"{label} contains non-numeric network values: {path}")
         return 0
     return int(frame.shape[0])
+
+
+def _panda_content(output: Path, decision) -> list[str]:
+    """Phase 6: a PANDA network's values are finite and not one constant, and its TFs and genes come from the inputs
+    (TFs: the motif prior or the PPI; genes: the expression matrix or the motif prior)."""
+    errors = check_table_values(output, "aggregate network output", first_value_column=2,
+                                header=_has_text_header(output))
+    tfs, genes = table_ids(str(output), 0), table_ids(str(output), 1)
+    motif_tfs, ppi_a, ppi_b = table_ids(decision.motif_file, 0), table_ids(decision.ppi_file, 0), table_ids(
+        decision.ppi_file, 1)
+    known_tfs = None if motif_tfs is None else motif_tfs | (ppi_a or set()) | (ppi_b or set())
+    expression, motif_genes = table_ids(decision.expression_file, 0), table_ids(decision.motif_file, 1)
+    known_genes = None if expression is None and motif_genes is None else (expression or set()) | (motif_genes or set())
+    errors += check_identifiers(tfs or set(), known_tfs, "aggregate network output", "TFs")
+    errors += check_identifiers(genes or set(), known_genes, "aggregate network output", "genes")
+    return errors
+
+
+def _has_text_header(path: Path) -> bool:
+    with path.open("r", encoding="utf-8", errors="replace") as handle:
+        first = handle.readline().split("\t")
+    return len(first) > 2 and pd.to_numeric(pd.Series(first[2:]), errors="coerce").isna().any()
 
 
 def _validate_expression(path: Path, errors: list[str]) -> int:
@@ -494,13 +519,14 @@ def validate_output_artifacts(
             except (OSError, ValueError) as error:
                 errors.append(f"GIRAFFE output contract could not be checked: {error}")
     elif action == "reduce_dimensions":  # 2026-11-30: coordinates, plot and record, all three written
-        from .dimension_reduction import plot_path, record_path
+        from .dimension_reduction import color_plot_paths, plot_path, record_path
 
         if not decision.output_file:
             errors.append("reduce_dimensions output_file is missing")
         else:
             output = _resolve_user_path(decision.output_file)
-            for path in (output, plot_path(output), record_path(output)):
+            colored = [Path(path) for path in color_plot_paths(str(output), decision.color_by)]
+            for path in (output, plot_path(output), *colored, record_path(output)):
                 if path.is_file() and path.stat().st_size:
                     artifacts.append(str(path))
                 else:
@@ -512,6 +538,9 @@ def validate_output_artifacts(
                     metrics["points"] = int(len(pandas_lib.read_csv(output, sep="\t")))
                 except (OSError, ValueError) as error:
                     errors.append(f"coordinates table could not be read: {error}")
+                else:  # phase 6: every coordinate is a finite number
+                    errors.extend(check_table_values(output, "coordinates", first_value_column=1, header=True,
+                                                     constant_ok=True))
     elif action == "build_priors":
         from ..execution_sponge import validate_sponge_output
         if not decision.output_dir:
@@ -520,6 +549,11 @@ def validate_output_artifacts(
             sponge_errors, sponge_artifacts, sponge_metrics = validate_sponge_output(decision.output_dir)
             artifacts.extend(sponge_artifacts)
             errors.extend(sponge_errors)
+            root = _resolve_user_path(decision.output_dir)
+            for name in ("motif_prior.tsv", "ppi_prior.tsv"):  # phase 6: weights are finite (a prior may be all 1s)
+                if not sponge_errors and (root / name).is_file() and (root / name).stat().st_size:
+                    errors.extend(check_table_values(root / name, f"SPONGE {name}", first_value_column=2,
+                                                     header=False, constant_ok=True))
             metrics.update(sponge_metrics)
             if missing := sponge_metrics.get("sponge_requested_tfs_without_motif_edges"):
                 # 2026-11-10 (MAX, MA0058.4): a TF with no binding site at the score threshold gets no edges and no
@@ -534,6 +568,11 @@ def validate_output_artifacts(
             ok, scorpion_errors, scorpion_artifacts, scorpion_metrics = validate_scorpion_output(decision.output_dir)
             artifacts.extend(scorpion_artifacts)
             errors.extend(scorpion_errors)
+            from .scorpion import SCORPION_NETWORKS  # phase 6: the network values, not the header alone
+
+            networks = _resolve_user_path(decision.output_dir) / SCORPION_NETWORKS
+            if not scorpion_errors and networks.is_file():
+                errors.extend(check_table_values(networks, "SCORPION networks", first_value_column=2, header=True))
             metrics.update(scorpion_metrics)
     elif action == "run_porcupine":
         if not decision.output_dir:
@@ -583,6 +622,12 @@ def validate_output_artifacts(
                 metrics["coexpression_genes"] = _validate_coexpression(output, errors)
             elif action == "normalize_expression":
                 metrics["expression_rows"] = _validate_expression(output, errors)
+                if not errors:  # phase 6: the values, and genes the input matrix had
+                    errors.extend(check_table_values(output, "normalized expression", first_value_column=1,
+                                                     header=True))
+                    errors.extend(check_identifiers(table_ids(str(output)) or set(),
+                                                    table_ids(decision.expression_file), "normalized expression",
+                                                    "genes"))
                 manifest = normalization_record_path(output)
                 if manifest.is_file():
                     artifacts.append(str(manifest))
@@ -592,6 +637,8 @@ def validate_output_artifacts(
                 metrics["aggregate_rows"] = _validate_numeric_network(
                     output, "aggregate network output", errors
                 )
+                if not errors and action in ("run_panda", "run_lioness_panda"):
+                    errors.extend(_panda_content(output, decision))
 
         if action.startswith("run_lioness_"):
             if not decision.lioness_output:
@@ -600,6 +647,9 @@ def validate_output_artifacts(
                 lioness = _resolve_user_path(decision.lioness_output)
                 artifacts.append(str(lioness))
                 metrics["lioness_values"] = _validate_lioness(lioness, errors)
+                if not errors and action == "run_lioness_panda":  # phase 6: finite, not one constant value
+                    errors.extend(check_npy(lioness, "LIONESS output") if lioness.suffix.casefold() == ".npy" else
+                                  check_table_values(lioness, "LIONESS output", first_value_column=2, header=True))
 
     metrics["validated_artifacts"] = len(artifacts) if not errors else 0
     return ArtifactValidationResult(

@@ -16,54 +16,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
 from netzoo_agent_core.contracts import TaskDecision  # noqa: E402
-from netzoo_agent_core.contracts.capability_check import CapabilityCheck, CheckedRequirement  # noqa: E402
 from netzoo_agent_core.contracts.core_decision import ClarifyNeed, CoreDecision  # noqa: E402
 from netzoo_agent_core.interpretation.clarify_goal import clarify_reply, named_comparison  # noqa: E402
-from netzoo_agent_core.interpretation.goal_evidence import method_choice  # noqa: E402
 
 COMPARE = "What is the difference between PANDA and LIONESS-PANDA? I only need a simple comparison."
-
-
-def _purpose_only(task: str, quote: str) -> tuple[CapabilityCheck, TaskDecision]:
-    """The reading the live run gave: purpose only, one result row nothing delivers, a full gap."""
-    check = CapabilityCheck(goal="purpose_only", goal_quote=quote, full_gap=True, requirements=[
-        CheckedRequirement(quote=quote, kind="result", status="not_available")])
-    decision = TaskDecision(action="no_tool", in_scope=True, should_execute=False, confidence=0.9, reason="read",
-                            intent_type="answer_question", capability_check=check)
-    return check, decision
-
-
-def test_two_methods_named_in_a_purpose_only_goal_are_the_choice_without_an_or():
-    check, decision = _purpose_only(COMPARE, COMPARE.split("?")[0] + "?")
-    assert method_choice(check, decision, COMPARE) == ["PANDA", "LIONESS-PANDA"]
-
-
-def test_a_method_used_as_the_input_source_is_not_a_choice():
-    """Saved readings: "Run CONDOR on the PANDA network ..." was read method_named with nothing found. PANDA names
-    where the input came from; reading it as a choice between CONDOR and PANDA would answer the wrong question."""
-    quote = "Run CONDOR on the PANDA network /data/porc/lioness_panda_network.txt."
-    check = CapabilityCheck(goal="method_named", goal_quote=quote, full_gap=True,
-                            requirements=[CheckedRequirement(quote=quote, kind="result", status="not_available")])
-    decision = TaskDecision(action="no_tool", in_scope=True, should_execute=False, confidence=0.9, reason="read",
-                            capability_check=check)
-    assert method_choice(check, decision, quote) == []
-
-
-@pytest.mark.parametrize("goal", ["result_named", "method_named"])
-def test_other_readings_keep_the_or_test(goal):
-    """Two methods joined by "and" in a goal that names a result are steps or a composition, not a choice."""
-    task = "Run PANDA and LIONESS-PANDA on data/study."
-    check = CapabilityCheck(goal=goal, goal_quote=task, requirements=[
-        CheckedRequirement(quote=task, kind="result", status="not_available")])
-    decision = TaskDecision(action="no_tool", in_scope=True, should_execute=False, confidence=0.9, reason="read",
-                            capability_check=check)
-    assert method_choice(check, decision, task) == []
-
-
-def test_one_named_method_is_not_a_comparison():
-    quote = "What does PANDA do?"
-    check, decision = _purpose_only(quote, quote)
-    assert method_choice(check, decision, quote) == []
 
 
 def _clarify(candidates, quote, question="Should the result be aggregate or sample-specific?"):
@@ -103,31 +59,6 @@ def test_the_card_headline_names_the_comparison():
 
 
 # -- methods that give the same result: told apart by how they fit it (2026-11-16) ---------------------------------
-
-
-def test_the_same_result_set_against_each_other_with_or_is_a_choice_in_any_reading():
-    """Live 2026-11-16: the same words were read purpose_only twice and method_named once (a result row, a full gap).
-    The "or" sets the two methods against each other whatever the reading."""
-    quote = "PANDA or OTTER: which one should I use?"
-    check = CapabilityCheck(goal="method_named", goal_quote=quote, full_gap=True, requirements=[
-        CheckedRequirement(quote=quote, kind="result", status="not_available")])
-    decision = TaskDecision(action="no_tool", in_scope=True, should_execute=False, confidence=0.9, reason="read",
-                            capability_check=check)
-    assert method_choice(check, decision, quote) == ["PANDA", "OTTER"]
-
-
-@pytest.mark.parametrize("quote", [
-    "Run PANDA on /data/raw/cpm.tsv with motif /data/raw/motif.tsv and ppi /data/raw/ppi.tsv, then run CONDOR on the result.",
-    "run CONDOR on panda_lung_edges.csv; it's my PANDA TF-to-gene network, already thresholded so every weight is positive.",
-])
-def test_a_method_named_run_with_only_context_rows_is_not_a_choice(quote):
-    """Saved readings, replayed: these runs were read method_named with only context rows. Taking any method_named
-    goal without a result row as the choice turned them into "How CONDOR and PANDA differ"."""
-    check = CapabilityCheck(goal="method_named", goal_quote=quote, requirements=[
-        CheckedRequirement(quote=quote, kind="context", status="not_checked")])
-    decision = TaskDecision(action="no_tool", in_scope=True, should_execute=False, confidence=0.9, reason="read",
-                            capability_check=check)
-    assert method_choice(check, decision, quote) == []
 
 
 # -- the thesis packages: a bare LIONESS, and single cells against bulk (2026-11-16) -------------------------------

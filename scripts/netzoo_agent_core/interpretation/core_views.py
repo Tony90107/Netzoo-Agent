@@ -22,7 +22,7 @@ ALLOWED = {
     "DECLINE": frozenset({DECLINE_KIND, "capability_check_gap", "prep_concept"}),
     "UNCHECKED": frozenset({UNCHECKED_KIND, "run_held", "capability_unconfirmed", "unresolved", "prep_concept"}),
     "DO": frozenset({
-        "needs_input", "input_confirmation", "preference_confirmation", "plan_rejected", "execution",
+        "needs_input", "input_confirmation", "plan_rejected", "execution",
         "verified_guidance", "scientific_guidance", "workflow_contract", "handoff_script", "outcome_clarification",
         "composition", "hypothesis_routes", "research_choices", "run_held", "capability_partial", "response_model",
         "retrieval_failure", "authority_report", "",
@@ -115,8 +115,6 @@ def core_view(context, state, reply) -> dict | None:
         return clarify_result(state, reply)
     if core.kind == "ASK":
         return ask_result(state, reply)
-    if core.kind == "DECLINE":
-        from .reason_layers import nearest_or_options
-
-        return reply(with_outside_steps(decline_reply(core, nearest_or_options(decision)), decision, task), DECLINE_KIND)
+    if core.kind == "DECLINE":  # phase 5: no reading types the request's data any more, so no workflow is named
+        return reply(with_outside_steps(decline_reply(core), decision, task), DECLINE_KIND)
     return reply(unchecked_reply(core), UNCHECKED_KIND)

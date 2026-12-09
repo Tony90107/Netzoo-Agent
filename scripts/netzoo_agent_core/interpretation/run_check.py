@@ -16,66 +16,8 @@ import hashlib
 
 from workflow_registry import RUN_ACTIONS
 
-from ..capability_sheet import entry, sheet_entries
-from ..contracts.capability_check import CapabilityCheck, RunVerdict
-from .checked_match import credited_workflows
 
-__all__ = ["request_sha256", "run_approval_failures", "run_check_verdict", "run_verdict"]
-
-
-def _actions(item) -> set[str]:
-    return {entry(key).action for key in item.delivered_by if entry(key).action}
-
-
-def run_check_verdict(check: CapabilityCheck | None, action: str) -> dict:
-    """The check's verdict on a run of `action`, with each result's status and credited workflows.
-
-    agrees: the run's workflow gives every result directly; other_workflow: a result some workflow gives is not
-    credited to the run's workflow; partial_gap: the run's workflow gives what is given, but some result no workflow
-    gives (or one reading credits it and another nothing); outside_step: a result needs a step outside NetZoo after
-    the run; needs_fact: a result waits on a fact the user does not know; unread: the run's workflow gives every
-    result read (or nothing was found asked for), but some request sentences were not read; gap: no workflow gives any result; no_result: the check
-    found nothing asked for; not_on_sheet: the run's action has no sheet entry (STRING download); unconfirmed: the
-    check was not confirmed.
-    """
-    on_sheet = {item.action for item in sheet_entries().values() if item.action}
-    results = check.results() if check is not None else []
-    # M1: `limited` -- the result is not given as asked because of its method, settings or data size.
-    rows = [{"quote": item.quote, "status": item.status, "credited": sorted(_actions(item)),
-             **({"limited": True} if item.limits and item.status == "not_available" else {})} for item in results]
-    given = [item for item in results if item.status != "not_available"]
-    if action not in on_sheet:
-        verdict = "not_on_sheet"
-    elif check is None or check.unconfirmed():
-        verdict = "unconfirmed"
-    elif not results:
-        verdict = "unread" if check.unchecked else "no_result"
-    elif not given:
-        verdict = "gap"
-    elif any(action not in _actions(item) for item in given if item.status != "needs_fact"):
-        verdict = "other_workflow"
-    elif any(item.status in ("not_available", "partial") for item in results):
-        verdict = "partial_gap"
-    elif any(item.status == "needs_fact" for item in results):
-        verdict = "needs_fact"
-    elif any(item.status == "with_step" for item in results):
-        verdict = "outside_step"
-    elif check.unchecked:
-        verdict = "unread"
-    else:
-        verdict = "agrees"
-    return {"action": action, "verdict": verdict, "results": rows,
-            "unchecked": list(check.unchecked) if check is not None else []}
-
-
-def run_verdict(check: CapabilityCheck | None, action: str, *, check_status: str = "ok", named: bool = False,
-                held: bool = False) -> RunVerdict:
-    """The record a run is planned or held under; `no_check_model` only when nothing is configured to read it."""
-    found = run_check_verdict(check, action)
-    verdict = "no_check_model" if check is None and check_status == "no_model" else found["verdict"]
-    credited = (credited_workflows(check) or []) if check is not None and not check.unconfirmed() else []
-    return RunVerdict(action=action, verdict=verdict, held=held, named=named, credited=credited,
-                      results=found["results"], unchecked=found["unchecked"])
+__all__ = ["request_sha256", "run_approval_failures"]
 
 
 def request_sha256(message: str) -> str:

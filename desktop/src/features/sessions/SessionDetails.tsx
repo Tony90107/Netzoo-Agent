@@ -10,6 +10,7 @@ import { KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { DaemonConfig } from "../../transport/daemon";
 import { saveDetails } from "../../transport/files";
+import { shortcut } from "../../app/platform";
 
 export const MAX_NAME = 80;
 export const MAX_NOTES = 4000;
@@ -136,7 +137,7 @@ export function NotesEditor({
   const note = status === "saving" ? "Saving…"
     : status === "saved" && !dirty ? "Saved"
     : status === "error" ? error
-    : dirty ? "Unsaved · ⌘Enter saves"
+    : dirty ? `Unsaved · ${shortcut("Enter")} saves`
     : "";
   return (
     <div className="notes">

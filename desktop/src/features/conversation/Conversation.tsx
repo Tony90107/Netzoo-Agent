@@ -1,16 +1,21 @@
 /**
  * The conversation thread plus whatever the agent is currently asking for.
  */
-import { ReactNode, useEffect, useRef } from "react";
+import { Fragment, ReactNode, useEffect, useRef } from "react";
 
+import { DaemonConfig } from "../../transport/daemon";
+import { isImagePath } from "../../transport/files";
+import { TraceEvent } from "../../transport/protocol";
 import { Entry, entryTimestamp, SessionState } from "../../transport/session";
+import { FigureStrip } from "../files/OutputImage";
+import { outputPath } from "../timeline/results";
 import { Splitter, usePaneSize } from "../../app/Splitter";
 import { buildRuns, type ActivityRun } from "../timeline/model";
 import { Markdown } from "./Markdown";
 import { InputArea } from "./InputArea";
 import { ModeSwitch } from "./ModeSwitch";
 import { ReplyCardView } from "./ReplyCardView";
-import { TurnActivity } from "./TurnActivity";
+import { seconds, TurnActivity, useElapsed } from "./TurnActivity";
 
 function Bubble({ entry }: { entry: Entry }) {
   if (entry.kind === "error") {
@@ -34,8 +39,21 @@ function Bubble({ entry }: { entry: Entry }) {
   );
 }
 
+/** Images a run's successful tools wrote, as project-relative outputs/ paths. */
+export function runImages(trace: TraceEvent[], runId: string): string[] {
+  const paths = trace
+    .filter((event) => event.run_id === runId && event.event_type === "tool.completed" && event.payload?.status === "success" && event.payload?.superseded !== true)
+    .flatMap((event) => Array.isArray(event.payload.artifacts) ? event.payload.artifacts : [])
+    .filter((item): item is string => typeof item === "string")
+    .map(outputPath)
+    .filter((path): path is string => path !== null && isImagePath(path));
+  return [...new Set(paths)];
+}
+
 type Props = {
   session: SessionState;
+  /** Lets result images show as thumbnails under the run that wrote them. */
+  config?: DaemonConfig;
   onAnswer: (text: string) => void;
   onSlash: (command: string) => void;
   onApprove: (planHash: string) => void;
@@ -55,6 +73,7 @@ export function Conversation({
   onCancel,
   onOpenOutputs,
   composerFooter,
+  config,
 }: Props) {
   const tail = useRef<HTMLDivElement>(null);
   const composerSlot = useRef<HTMLDivElement>(null);
@@ -75,36 +94,27 @@ export function Conversation({
 
   return (
     <section className="pane pane--wide">
-      <header className="pane__header">
-        Conversation
-        <ModeSwitch
-          mode={session.view?.mode}
-          disabled={session.busy || session.stopped || !session.view}
-          onSelect={onSlash}
-        />
-      </header>
-
       <div className="thread" onScroll={(event) => {
         const node = event.currentTarget;
         followTail.current = node.scrollHeight - node.scrollTop - node.clientHeight < 100;
       }}>
         {session.entries.length === 0 && !session.busy ? (
           <div className="thread__empty">
-            Describe a NetZoo goal, or ask how a workflow works.
-            <br />
-            Nothing runs until you approve a plan.
+            <strong className="thread__empty-title">What would you like to explore?</strong>
+            <span>Describe a NetZoo goal, or ask how a workflow works.</span>
+            <span>Nothing runs until you approve a plan.</span>
           </div>
         ) : null}
         {items.map((item) => item.kind === "entry"
           ? <Bubble key={`entry-${item.entry.id}`} entry={item.entry} />
-          : <TurnActivity key={`run-${item.run.id}`} run={item.run} busy={session.busy && item.run.id === runs.at(-1)?.id} incomplete={session.missedEvents} />)}
+          : <Fragment key={`run-${item.run.id}`}>
+            <TurnActivity run={item.run} busy={session.busy && item.run.id === runs.at(-1)?.id} incomplete={session.missedEvents} />
+            {config ? <FigureStrip config={config} paths={runImages(session.trace, item.run.id)} onOpen={(path) => onOpenOutputs?.([path])} /> : null}
+          </Fragment>)}
         {session.busy ? (
           <div className="thread__progress">
             {/* While a step box is live it already says what is happening; this row keeps only Interrupt. */}
-            {runs.at(-1)?.status === "Running" ? null : <>
-              <span className="thread__spinner" aria-hidden="true" />
-              {session.progress ?? "Working…"}
-            </>}
+            {runs.at(-1)?.status === "Running" ? null : <BusyLine session={session} />}
             <button
               className="btn btn--quiet btn--small"
               type="button"
@@ -146,8 +156,35 @@ export function Conversation({
         ) : (
           <div className="composer composer--busy">Connecting…</div>
         )}
-        {composerFooter && !session.stopped ? <div className="composer__footer">{composerFooter}</div> : null}
+        {!session.stopped ? <div className="composer__footer">
+          <ModeSwitch
+            mode={session.view?.mode}
+            disabled={session.busy || session.stopped || !session.view}
+            onSelect={onSlash}
+          />
+          {composerFooter}
+        </div> : null}
       </div>
     </section>
+  );
+}
+
+/**
+ * The status line while the turn has no running step to name: from sending a message until its run records its
+ * first event it says "Starting…", with the seconds since the message was sent, in the turn view's own style, so
+ * the line does not change shape when the steps begin.
+ */
+function BusyLine({ session }: { session: SessionState }) {
+  const sent = [...session.entries].reverse().find((entry) => entry.kind === "user");
+  const sentAt = sent ? entryTimestamp(sent) ?? "" : "";
+  const last = session.trace.at(-1);
+  const starting = !last || !sentAt || Date.parse(last.occurred_at) < Date.parse(sentAt);
+  const elapsed = useElapsed(sentAt, true);
+  return (
+    <span className="turn-live__now" aria-live="polite">
+      <span className="turn-live__star" aria-hidden="true">✻</span>
+      <span className="turn-live__now-text">{session.progress ?? (starting ? "Starting…" : "Working…")}</span>
+      {sentAt ? <span className="turn-live__elapsed">{seconds(elapsed * 1000)}</span> : null}
+    </span>
   );
 }

@@ -350,3 +350,31 @@ export function canOpenExternally(): boolean {
 export async function openOutputExternally(path: string, reveal = false): Promise<void> {
   await invoke("open_output_file", { path, reveal });
 }
+
+/** Raster images the daemon serves for inline previews (SVG is not served: it can carry script). */
+export function isImagePath(path: string): boolean {
+  return /\.(png|jpe?g|gif|webp)$/i.test(path);
+}
+
+/**
+ * An output image as a data: URL. The request needs the bearer token, so an
+ * <img src> cannot fetch it directly; a data: URL also stays inside the
+ * window's content security policy.
+ */
+export async function fetchImage(config: DaemonConfig, path: string, signal?: AbortSignal): Promise<string> {
+  const response = await fetch(`${config.baseUrl}/v1/files/image?${new URLSearchParams({ path })}`, {
+    headers: { Authorization: `Bearer ${config.token}` },
+    signal,
+  });
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}));
+    throw new Error(detail.detail ?? `request failed (${response.status})`);
+  }
+  const type = (response.headers.get("content-type") ?? "image/png").split(";")[0];
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  let binary = "";
+  for (let start = 0; start < bytes.length; start += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
+  }
+  return `data:${type};base64,${btoa(binary)}`;
+}

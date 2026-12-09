@@ -100,3 +100,17 @@ def test_porcupine_first_asks_the_network_kind():
     need = rc.conditions("x", {}, ["PORCUPINE"])
     assert "per_sample" in need and "regulatory" in need
     assert "regulatory" not in rc.conditions("x", {}, ["LIONESS-PANDA", "PORCUPINE"])
+
+
+def test_regulatory_networks_named_in_the_request_are_not_asked_about():
+    """2026-12-06 (C4): "per-patient regulatory networks from LIONESS" was asked which kind of network it was."""
+    stated = ["I have edge weights for 30 per-patient regulatory networks from LIONESS and a KEGG GMT.",
+              "Our TF-to-gene networks for 40 tumours (LIONESS-PANDA output) and a Hallmark GMT are ready.",
+              "我們有 40 個腫瘤的調控網路和 Hallmark GMT。"]
+    for task in stated:
+        assert "regulatory" not in rc.conditions(task, {}, ["PORCUPINE"]), task
+    unstated = ["I have LIONESS networks for 40 tumours and a Hallmark GMT.",  # LIONESS makes co-expression ones too
+                "We have per-sample regulatory networks and also gene-gene co-expression networks for 30 patients.",
+                "These are not regulatory networks; 30 patients, Hallmark GMT."]
+    for task in unstated:
+        assert "regulatory" in rc.conditions(task, {}, ["PORCUPINE"]), task

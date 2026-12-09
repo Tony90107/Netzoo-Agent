@@ -13,8 +13,6 @@ from __future__ import annotations
 
 __all__ = [ "count_outcome_lines", "count_question",]
 
-_LABEL = {"sample_count": "samples", "feature_count": "features"}
-
 
 def _names(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " or " + names[-1]

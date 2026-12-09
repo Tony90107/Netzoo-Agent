@@ -30,5 +30,3 @@ def test_every_artifact_type_has_explicit_output_semantics():
     assert set(ARTIFACT_SEMANTICS) == set(get_args(ArtifactType))
 
 
-
-

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from ..capability_sheet import entry
 
-__all__ = ["DIMENSIONS", "FILE_CHECKED", "file_checked",]
+__all__ = ["DIMENSIONS",]
 
 # dimension: (what it is about, the question, ((value, label), ...)); a value is set on the ask's typed attributes.
 DIMENSIONS = {
@@ -72,12 +72,6 @@ DIMENSIONS = {
 }
 
 
-FILE_CHECKED = {
-    "sample_alignment": ("same_samples", frozenset({"run_dragon", "run_lioness_dragon"}),
-                        "before it runs, {names} checks that both tables list exactly the same sample IDs and pairs their "
-                        "rows by ID, so their order does not matter; unequal IDs stop the check. Matching IDs do not "
-                        "establish biological identity: the tables must actually describe the same samples"),
-}
 """File alignment can be checked; biological identity cannot be inferred from matching identifiers.
 
 dimension: (the value the check confirms, the workflows whose input check settles it, what the reply says). Every
@@ -87,15 +81,6 @@ same sample order") was asked "Were the different omics tables measured on the s
 files answer, about an order that never matters. Node roles (CONDOR) are not here: its input check only warns when
 source and target IDs overlap, so a gene-gene network would still run, and B03 is still asked.
 """
-
-
-def file_checked(about: str, outcomes: dict[str, list[str]]) -> bool:
-    """Whether every workflow the confirmed value leads to settles `about` from the files before it runs."""
-    if about not in FILE_CHECKED:
-        return False
-    value, actions, _note = FILE_CHECKED[about]
-    keys = outcomes.get(value) or []
-    return bool(keys) and all(entry(key).action in actions for key in keys)
 
 
 def _typed(about: str, value: str):

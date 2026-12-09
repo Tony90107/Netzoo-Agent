@@ -13,7 +13,8 @@ from workflow_registry import RUN_ACTIONS
 
 from ..contracts import ProjectPolicySnapshot, TaskDecision, ToolExecutionResult, WorkflowPlan
 from ..contracts.state import NextTurnPrompt
-from ..normalization_request import normalize_first_request
+from ..log_request import AUTO_LOG_WORKFLOWS
+from ..normalization_request import log_option_request, normalize_first_request, redo_with_log_request
 from ..outcomes import effective_results
 from .choices import (
     describe,
@@ -242,16 +243,6 @@ def _one_result_steps(decision, policy, task: str, state, steps: list[ReplyOptio
     return [*steps, *(plan_step(policy, action) for action in instead if action in RUN_ACTIONS and action not in planned)]
 
 
-def _with_nearest(card: ReplyCard, result: dict) -> ReplyCard:
-    """couldn't-match-2026-11-18: the reply's nearest-main-workflow line as a card point, only when the text says it."""
-    messages = result.get("messages") or []
-    text = str(getattr(messages[-1], "content", "")) if messages else ""
-    line = next((part for part in text.split("\n\n") if part.startswith("Nearest of NetZoo's main workflows")), "")
-    if not line:
-        return card
-    return card.model_copy(update={"points": [*card.points[:5], clip(line.replace("**", ""), 600)]})
-
-
 def build_reply_card(result: dict, prompt: NextTurnPrompt, policy, *, task: str) -> ReplyCard | None:
     """The card for a finished turn, or None when the turn is a wizard or not a policy run."""
     if not isinstance(policy, ProjectPolicySnapshot):
@@ -265,8 +256,6 @@ def build_reply_card(result: dict, prompt: NextTurnPrompt, policy, *, task: str)
     card = _run_card(plan, results, result.get("evaluation")) if kind == "execution" else None
     if card is None:
         card = _core_card(kind, decision, policy, task)
-    if card is not None and kind == "decline":
-        card = _with_nearest(card, result)
     if card is not None and card.kind in _INPUT_ALTERNATIVE_CARDS:
         card = _with_input_alternative(card, decision, policy, task, result)
     if card is not None and kind not in {"execution", "clarify_goal", "decline", "unchecked"}:
@@ -283,10 +272,23 @@ def build_reply_card(result: dict, prompt: NextTurnPrompt, policy, *, task: str)
         # The matrix looks like raw counts (2026-11-05): normalizing first is offered right after "Execute".
         steps.insert(1 if steps and steps[0].key == "execute" else 0, ReplyOption(
             key="normalize-first", label="Normalize first",
-            description=f"Normalizes the expression matrix (SNAIL by default), then plans {plan.workflow} on the "
+            description=f"Normalizes the expression matrix (SNAIL by default"
+                        + (", then log2(x+1)" if plan.workflow in AUTO_LOG_WORKFLOWS else "")
+                        + f"), then plans {plan.workflow} on the "
                         "normalized matrix with the same other inputs; nothing runs until you approve it.",
             answer=request, resolution="new_request",
         ))
+    if prompt.kind == "dry_run" and (request := redo_with_log_request(plan)) and len(request) <= 600:
+        # 2026-12-06: the matrix was normalized here without the log step that this workflow's chain would take.
+        steps.insert(1 if steps and steps[0].key == "execute" else 0, ReplyOption(
+            key="redo-with-log", label="Redo with log2(x+1)",
+            description=f"Normalizes the same raw matrix again with the same method, takes log2(x+1), then plans "
+                        f"{plan.workflow} with the same other inputs; nothing runs until you approve it.",
+            answer=request, resolution="new_request"))
+    if prompt.kind == "dry_run" and (log_option := log_option_request(plan)) and len(log_option[2]) <= 600:
+        label, description, request = log_option  # 2026-12-06: the log step is one click, never set words
+        steps.insert(1 if steps and steps[0].key == "execute" else 0, ReplyOption(
+            key="log-step", label=label, description=description, answer=request, resolution="new_request"))
     if (card is not None and card.kind in {"workflow_guidance", "composition"} and not card.choices
             and prompt.kind == "completed" and prompt.allow_workflow_continuation
             and decision.capability_match_status == "exact"

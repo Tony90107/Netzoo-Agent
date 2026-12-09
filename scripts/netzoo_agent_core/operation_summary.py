@@ -170,7 +170,7 @@ _REPLY_OUTCOMES = {
     "needs_fact": "asked", "ask_facts": "asked", "clarify_goal": "clarify",
     "decline": "declined", "capability_check_gap": "declined", "capability_gap": "declined",
     "run_held": "held", "capability_unconfirmed": "held", "unchecked": "held", "unresolved": "held",
-    "plan_rejected": "rejected", "preference_confirmation": "needs_confirmation",
+    "plan_rejected": "rejected",
     "input_confirmation": "needs_confirmation", "needs_input": "needs_input",
 }
 _RAN = {"executed", "preview", "failed", "inspected"}

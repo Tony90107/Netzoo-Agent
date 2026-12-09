@@ -18,7 +18,6 @@ PREFERENCE_LABELS = {
     "allow_demo_autofill": "Fill inputs from the demo data when I ask for a demo",
     "reuse_last_inputs": "Reuse the input files of my last successful run",
     "default_output_dir": "Default output folder",
-    "preferred_workflow": "Preferred workflow",
 }
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .contracts import tool
 from .execution import run_panda, run_puma
-from .validation import inspect_netzoo_inputs
+from .tool_adapters import inspect_netzoo_inputs
 
 __all__ = ["TOOLS", "explain_panda_puma_io"]
 

@@ -40,7 +40,8 @@ def test_a_value_a_switch_does_not_allow_stops_the_start(monkeypatch):
 
 
 def test_defaults_are_the_shipped_configuration():
-    assert all(switch.default in switch.values for switch in SWITCHES.values())
+    assert all(switch.default in switch.values for switch in SWITCHES.values() if switch.values)
+    assert SWITCHES["NETZOO_LEAN_RULES_OFF"].default == ""  # every lean rule runs unless an ablation leaves one out
     shipped_on = ("NETZOO_LEAN_RESULT_CHECK", "NETZOO_LEAN_CONDITION_CHECK", "NETZOO_ANSWER_BUTTONS")
     assert all(SWITCHES[name].default == "on" for name in shipped_on)
     assert SWITCHES["NETZOO_MCP_EXECUTE"].default == "off"  # authority to run stays off unless the user turns it on
@@ -55,7 +56,7 @@ def test_compose_and_env_example_never_restate_a_default():
     for name, switch in SWITCHES.items():
         assert re.search(rf"^\s+{name}: \$\{{{name}:-\}}$", compose, re.M), f"{name}: pass it as ${{{name}:-}}"
         assert not re.search(rf"^{name}=", example, re.M), f"{name} is set in .env.example; comment it out"
-        assert re.search(rf"^# {name}={re.escape(switch.default)}\b", example, re.M), f"{name}: document its default"
+        assert re.search(rf"^# {name}={re.escape(switch.default)}(?:\b|\s)", example, re.M), f"{name}: document its default"
 
 
 def test_no_switch_is_read_from_the_environment_anywhere_else():
@@ -85,3 +86,53 @@ def test_each_run_records_the_switches_and_the_code_it_ran():
     assert event == "run.started" and payload["switches"] == snapshot()
     assert payload["switches_sha256"] == snapshot_sha256() and set(payload["code"]) == {"commit", "dirty"}
     assert switches.code_version()["commit"] != ""
+
+
+def test_the_code_version_is_read_once_in_the_background_and_a_caller_waits_for_it(monkeypatch):
+    import threading
+    import time
+
+    from netzoo_agent_core import switches
+
+    calls = []
+
+    def slow_git(*args, **kwargs):
+        calls.append(next(part for part in args[0] if part in {"rev-parse", "status"}))
+        time.sleep(0.2)
+        return type("Done", (), {"stdout": "abc\n"})()
+
+    switches._read_code_version.cache_clear()
+    monkeypatch.setattr(switches.subprocess, "run", slow_git)
+    try:
+        switches.warm_code_version()
+        time.sleep(0.05)  # the background read has begun; a run starting now waits for it rather than reading again
+        results = []
+        waiter = threading.Thread(target=lambda: results.append(switches.code_version()))
+        waiter.start()
+        waiter.join(5)
+        assert results == [{"commit": "abc", "dirty": True}]
+        assert calls == ["rev-parse", "status"]
+        assert switches.code_version() == {"commit": "abc", "dirty": True} and len(calls) == 2
+    finally:
+        switches._read_code_version.cache_clear()
+
+
+def test_the_rules_an_ablation_may_leave_out_are_the_registered_ones(monkeypatch):
+    from netzoo_agent_core.lean.rules import RULES
+    from netzoo_agent_core.switches import LEAN_RULE_IDS
+
+    assert LEAN_RULE_IDS == (*(rule.id for rule in RULES), "R17", "R15")
+    monkeypatch.setenv("NETZOO_LEAN_RULES_OFF", "r2, R6, r1b")
+    assert value("NETZOO_LEAN_RULES_OFF") == "R2,R6,R1b"
+    monkeypatch.setenv("NETZOO_LEAN_RULES_OFF", "R2,R99")
+    with pytest.raises(ValueError, match="R99"):
+        value("NETZOO_LEAN_RULES_OFF")
+
+
+def test_the_rules_document_is_the_registry():
+    import subprocess
+    import sys
+
+    result = subprocess.run([sys.executable, str(ROOT / "scripts" / "lean_rules_doc.py"), "--check"],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout

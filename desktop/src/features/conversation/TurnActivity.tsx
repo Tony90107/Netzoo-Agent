@@ -1,13 +1,18 @@
 /**
- * The steps of one turn, inline in the conversation, the way Claude Code shows its work: open while
- * the agent works, folded into one line ("Worked 18 s · 4 steps · 7 model calls") once it is done.
+ * One turn, inline in the conversation, the way Claude Code's desktop app shows a session: each step
+ * opens with a line saying what it is doing; the actions it takes in a row are one collapsible group
+ * ("Made 2 model calls, read 4 files ›"); each action opens to what it did (the model and its cost,
+ * the files and their shapes, the command and the end of its output); what the step found (understood,
+ * decision, plan) is written between the groups. While it runs, the running group is open and a status
+ * line names the step; once done, the groups fold and one line closes the turn. Every step with its
+ * findings is one click away ("Show every step"). The terminal shows the same actions (live_report.py).
  *
  * Every line is read from the run's trace, never written by a model. NetZoo's decisions are made by
  * code from the workflow contracts; a model's free-text "reason" is not what decided, so it is not
  * shown here as one. What a model did is shown by its recorded role (which part of the request it
  * read), its model name and its tokens.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { ActivityRun, Stage } from "../timeline/model";
 import { actionLabel } from "../timeline/model";
@@ -127,6 +132,12 @@ function stageDetails(stage: Stage): string[] {
         if (text(payload.log_file)) details.push(`  Log: ${text(payload.log_file)}`);
         break;
       }
+      case "file.read":
+      case "tool.command":
+        // The same words as the entry list above (readLine, buildEntries).
+        details.push(row.eventType === "file.read" ? readLine(payload).replace(/^✗ /, "")
+          : `${payload.dry_run ? "Prepared, not run: " : ""}$ ${short(payload.command)}`);
+        break;
       case "tool.refused":
         details.push(`Tool refused${short(payload.reason) ? `: ${short(payload.reason)}` : ""}`);
         break;
@@ -439,7 +450,7 @@ function stepLabel(stage: Stage): string {
   }
 }
 
-function seconds(ms: number | null): string {
+export function seconds(ms: number | null): string {
   if (ms === null) return "";
   return ms < 1000 ? "<1 s" : ms < 60_000 ? `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
 }
@@ -471,34 +482,524 @@ export function runSummary(run: ActivityRun, visible: Stage[], busy: boolean): s
   return run.status === "Completed" ? `Worked ${counts}` : `${lead} · ${counts}`;
 }
 
+const folder = (path: string): string => {
+  const trimmed = path.replace(/\/+$/, "");
+  return trimmed.includes("/") ? trimmed.slice(0, trimmed.lastIndexOf("/")) : ".";
+};
+
+/** "1,000 rows × 50 columns", from a `file.read` event. */
+function shape(payload: Record<string, unknown>): string {
+  return typeof payload.rows === "number" && typeof payload.columns === "number"
+    ? `${payload.rows.toLocaleString("en-US")} rows × ${payload.columns.toLocaleString("en-US")} columns` : "";
+}
+
+type Read = Record<string, unknown>;
+const uniqueReads = (reads: Read[]): Read[] => [...new Map(reads.map((read) => [text(read.path), read])).values()];
+
+function readLine(read: Read): string {
+  const path = text(read.path) || "a file";
+  if (text(read.error)) return `✗ Could not read ${path}: ${short(read.error)}`;
+  if (read.preview) return `Looked at ${path}`;
+  return `Read ${path}${shape(read) ? ` (${shape(read)})` : ""}`;
+}
+
+/** A few files one per line; many summarised by folder, with any that failed (live_report.files_lines). */
+export function filesLines(reads: Read[]): string[] {
+  const unique = uniqueReads(reads);
+  if (unique.length <= 3) return unique.map(readLine);
+  const folders = [...new Set(unique.map((read) => folder(text(read.path))))];
+  const more = folders.length > 3 ? ` and ${folders.length - 3} more` : "";
+  return [`${unique.length} files in ${folders.slice(0, 3).join(", ")}${more}`,
+    ...unique.filter((read) => text(read.error)).slice(0, 2).map(readLine)];
+}
+
+function filesTitle(reads: Read[]): string {
+  const unique = uniqueReads(reads);
+  const verb = unique.every((read) => read.preview) ? "Looked at" : "Read";
+  if (unique.length === 1) return `${verb} ${text(unique[0].path) || "a file"}`;
+  const folders = new Set(unique.map((read) => folder(text(read.path))));
+  return `${verb} ${unique.length} files${folders.size > 1 ? ` in ${folders.size} folders` : ""}`;
+}
+
+/** One command a tool ran (`tool.command`), its newest line while it runs, and how it ended (`tool.exited`). */
+export type Command = {
+  text: string;
+  cwd: string;
+  dryRun: boolean;
+  live: string;
+  exitCode: number | null;
+  timedOut: boolean;
+  durationMs: number | null;
+  output: string;
+  errors: string;
+  exited: boolean;
+};
+
+export type Entry = {
+  kind: "model" | "files" | "tool" | "note";
+  title: string;
+  node: string;
+  /** The index in `run.stages` of the step it happened in. */
+  stage: number;
+  status: "running" | "done" | "failed";
+  /** model: its timing; tool: search, result, problems, outputs; note: the lines under it. */
+  details: string[];
+  reads: Read[];
+  label: string;
+  model: string;
+  commands: Command[];
+};
+
+/** What one reading, decision or plan says under its line: the words each value rests on, the questions, the inputs. */
+function noteDetails(eventType: string, payload: Record<string, unknown>): string[] {
+  switch (eventType) {
+    case "routing.semantic_interpretation_accepted": return readingLines(payload.reading).slice(1).map((line) => line.trim());
+    case "core.decision": return decisionDetails(payload).map((line) => line.trim());
+    case "plan.created": {
+      const lines: string[] = [];
+      for (const item of Array.isArray(payload.evidence) ? payload.evidence : []) {
+        if (!item || typeof item !== "object") continue;
+        const evidence = item as Record<string, unknown>;
+        const field = text(evidence.field);
+        const status = text(evidence.status).replace(/_/g, " ");
+        if (!field || !status) continue;
+        // The container mounts the project at /work; shown as the person finds it (as RunDescription does).
+        const value = short(evidence.value).replace(/^\/work\//, "");
+        lines.push(`${field}: ${status === "missing" ? "missing" : `${value || status} (${status})`}`);
+      }
+      return lines;
+    }
+    default: return [];
+  }
+}
+
+/** The note lines an event adds (what was understood, the decision, the plan, a problem). */
+function noteLines(eventType: string, payload: Record<string, unknown>, hasDecision: boolean): string[] {
+  switch (eventType) {
+    case "routing.semantic_interpretation_accepted": return readingLines(payload.reading).slice(0, 1);
+    case "core.decision": { const line = decisionLine(payload); return line ? [line] : []; }
+    case "decision.recorded": return payload.action === "no_tool" && !hasDecision ? ["Reply in the conversation; no workflow is run"] : [];
+    case "plan.created": return payload.status === "respond_only" ? []
+      : [`Plan: ${text(payload.workflow) || "workflow"} · ${text(payload.status).replace(/_/g, " ") || "prepared"}`];
+    case "evaluation.recorded": return payload.status === "failed" ? [`✗ Result failed: ${short(payload.reason)}`] : [];
+    case "error.recorded": return [text(payload.message) ? `✗ Error: ${short(payload.message)}` : "✗ Error"];
+    default: return [];
+  }
+}
+
+/**
+ * One entry per thing the agent did: a model call, the files it read (many in a row become one), a
+ * tool with its commands and their output, and the notes (understood / decision / plan) that the
+ * view writes between them. The same actions as the terminal (live_report.TurnView), from the same events.
+ */
+export function buildEntries(run: ActivityRun): Entry[] {
+  const entries: Entry[] = [];
+  let hasDecision = false;
+  const running = (kind: Entry["kind"]) => [...entries].reverse().find((entry) => entry.kind === kind && entry.status === "running");
+  run.stages.forEach((stage, stageIndex) => {
+    const node = stage.node;
+    if (QUIET_NODES.has(node) && !stage.failed) return;
+    const make = (kind: Entry["kind"], title: string, status: Entry["status"] = "running"): Entry =>
+      ({ kind, title, node, stage: stageIndex, status, details: [], reads: [], label: "", model: "", commands: [] });
+    for (const row of stage.rows) {
+      const payload = row.payload;
+      if (row.eventType !== "file.read") {
+        for (const entry of entries) {
+          if (entry.kind === "files" && entry.status === "running") {
+            entry.status = uniqueReads(entry.reads).every((read) => text(read.error)) ? "failed" : "done";
+          }
+        }
+      }
+      switch (row.eventType) {
+        case "llm.started": {
+          const label = text(payload.label) || roleLabel(text(payload.role));
+          const lean = payload.role === "lean";
+          if (!lean) for (const entry of entries) if (entry.kind === "model" && entry.status === "running" && entry.node !== "lean") entry.status = "done";
+          entries.push({ ...make("model", label.charAt(0).toUpperCase() + label.slice(1)), node: lean ? "lean" : node, label, model: shortModel(text(payload.model)) });
+          break;
+        }
+        case "llm.returned": {
+          const entry = entries.find((item) => item.kind === "model" && item.status === "running" && item.label === text(payload.label));
+          if (!entry) break;
+          const took = seconds(typeof payload.duration_ms === "number" ? payload.duration_ms : null);
+          if (text(payload.error)) { entry.status = "failed"; entry.details = [`Failed after ${took}: ${text(payload.error)}`]; break; }
+          entry.status = "done";
+          entry.details = [[took, typeof payload.tokens === "number" && payload.tokens ? `${payload.tokens.toLocaleString("en-US")} tokens` : ""].filter(Boolean).join(" · ")];
+          break;
+        }
+        case "llm.completed": {
+          const entry = entries.find((item) => item.kind === "model" && item.status === "running" && item.node !== "lean");
+          if (!entry) break;
+          entry.status = payload.status === "failed" ? "failed" : "done";
+          if (!entry.model && text(payload.model)) entry.model = shortModel(text(payload.model));
+          entry.details = [[
+            typeof payload.duration_ms === "number" && payload.duration_ms ? seconds(payload.duration_ms) : "",
+            typeof payload.total_tokens === "number" && payload.total_tokens ? `${payload.total_tokens.toLocaleString("en-US")} tokens` : "",
+          ].filter(Boolean).join(" · ")].filter(Boolean);
+          break;
+        }
+        case "file.read": {
+          const tool = running("tool");
+          if (tool) { tool.reads.push(payload); break; }
+          let last = entries.at(-1);
+          if (!last || last.kind !== "files" || last.status !== "running" || last.node !== node
+            || Boolean(last.reads[0]?.preview) !== Boolean(payload.preview)) {
+            last = make("files", "");
+            entries.push(last);
+          }
+          last.reads.push(payload);
+          last.title = filesTitle(last.reads);
+          break;
+        }
+        case "tool.started": {
+          const action = text(payload.action);
+          const title = action === "inspect_inputs" ? "Check the input files" : action ? actionLabel(action) : "Run a tool";
+          const entry = make("tool", title.charAt(0).toUpperCase() + title.slice(1));
+          const lookup = payload.lookup as Record<string, unknown> | undefined;
+          if (lookup && text(lookup.query)) entry.details.push(`Search: ${short(lookup.query)}`);
+          entries.push(entry);
+          break;
+        }
+        case "tool.command": {
+          let tool = running("tool");
+          if (!tool) { tool = make("tool", "Run a command"); entries.push(tool); }
+          tool.commands.push({ text: text(payload.command), cwd: text(payload.cwd), dryRun: Boolean(payload.dry_run), live: "",
+            exitCode: null, timedOut: false, durationMs: null, output: "", errors: "", exited: false });
+          break;
+        }
+        case "tool.output": {
+          const command = running("tool")?.commands.at(-1);
+          if (command && !command.exited) command.live = short(payload.line);
+          break;
+        }
+        case "tool.exited": {
+          const command = running("tool")?.commands.at(-1);
+          if (!command) break;
+          Object.assign(command, {
+            exited: true, live: "", timedOut: Boolean(payload.timed_out), output: text(payload.output), errors: text(payload.errors),
+            exitCode: typeof payload.exit_code === "number" ? payload.exit_code : null,
+            durationMs: typeof payload.duration_ms === "number" ? payload.duration_ms : null,
+          });
+          break;
+        }
+        case "tool.completed": {
+          let tool = running("tool");
+          if (!tool) { tool = make("tool", actionLabel(text(payload.action) || "tool")); entries.push(tool); }
+          const summary = short(payload.summary);
+          if (payload.status === "failed") {
+            tool.status = "failed";
+            tool.details.push(`✗ ${summary || "Failed"}`);
+            const errors = Array.isArray(payload.errors) ? payload.errors.map(short).filter(Boolean) : [];
+            tool.details.push(...errors.slice(0, 2).map((error) => `Problem: ${error}`));
+          } else {
+            tool.status = "done";
+            if (summary) tool.details.push(`✓ ${summary}`);
+          }
+          const artifacts = Array.isArray(payload.artifacts) ? payload.artifacts.map(text).filter(Boolean) : [];
+          tool.details.push(...artifacts.slice(0, 5).map((file) => `Output: ${file}`));
+          if (text(payload.log_file)) tool.details.push(`Log: ${text(payload.log_file)}`);
+          for (const command of tool.commands) command.live = "";
+          break;
+        }
+        case "tool.refused": {
+          const reason = `Not started: ${short(payload.reason)}`;
+          const tool = running("tool");
+          if (tool) { tool.status = "failed"; tool.details.push(`✗ ${reason}`); }
+          else entries.push(make("note", reason, "failed"));
+          break;
+        }
+        default: {
+          const lines = noteLines(row.eventType, payload, hasDecision);
+          lines.forEach((line, index) => {
+            const failed = line.startsWith("✗ ");
+            const note = make("note", failed ? line.slice(2) : line, failed ? "failed" : "done");
+            if (index === 0) note.details = noteDetails(row.eventType, payload);
+            entries.push(note);
+          });
+          if (row.eventType === "core.decision") hasDecision = true;
+        }
+      }
+    }
+    if (!stage.running) {  // a graph-path model call ends with its step at the latest
+      for (const entry of entries) if (entry.kind === "model" && entry.status === "running" && entry.node === node) entry.status = "done";
+    }
+  });
+  if (run.status !== "Running") {
+    for (const entry of entries) {
+      if (entry.status !== "running") continue;
+      entry.status = run.status === "Failed" || run.status === "Interrupted" ? "failed" : "done";
+      for (const command of entry.commands) command.live = "";
+    }
+  }
+  return entries;
+}
+
+/** Under the closing line, only what the groups above may hide: the files written and the problems. */
+export function summaryLines(entries: Entry[]): string[] {
+  const lines: string[] = [];
+  const outputs = [...new Set(entries.flatMap((entry) => entry.details.filter((line) => line.startsWith("Output: ")).map((line) => line.slice(8))))];
+  if (outputs.length) lines.push(`Outputs: ${outputs.slice(0, 5).join(", ")}${outputs.length > 5 ? ` and ${outputs.length - 5} more` : ""}`);
+  const problems = [...new Set(entries.filter((entry) => entry.status === "failed").map((entry) => entry.kind === "note" ? entry.title
+    : `${entry.title}: ${entry.details.find((line) => line.startsWith("✗ "))?.slice(2) ?? "failed"}`))];
+  for (const problem of problems.slice(0, 3)) lines.push(`Problem: ${problem}`);
+  return lines;
+}
+
+/** What each step is for, written by the view (never by a model): the line that opens the step. */
+const STEP_PURPOSE: Record<string, string> = {
+  classify: "to work out which workflow fits what you asked",
+  plan: "to find each input the workflow needs",
+  evaluate_plan: "before anything runs",
+};
+
+export type FlowItem =
+  | { type: "step"; stage: Stage; index: number }
+  | { type: "note"; entry: Entry }
+  | { type: "group"; key: string; entries: Entry[] };
+
+/**
+ * The turn as Claude Code's desktop app shows a session: each step opens with a line saying what it is
+ * doing; the actions it takes in a row are one collapsible group ("Made 2 model calls, read 4 files");
+ * what the step found (understood / decision / plan) is written between the groups.
+ */
+export function buildFlow(run: ActivityRun, entries: Entry[]): FlowItem[] {
+  const items: FlowItem[] = [];
+  run.stages.forEach((stage, index) => {
+    if (QUIET_NODES.has(stage.node) && !stage.failed && !stage.warning) return;
+    items.push({ type: "step", stage, index });
+    for (const entry of entries) {
+      if (entry.stage !== index) continue;
+      if (entry.kind === "note") { items.push({ type: "note", entry }); continue; }
+      const last = items.at(-1);
+      if (last?.type === "group") last.entries.push(entry);
+      else items.push({ type: "group", key: `${index}-${items.length}`, entries: [entry] });
+    }
+  });
+  return items;
+}
+
+const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
+
+/** "Made 2 model calls, read 4 files, ran 1 command": the actions of a group, in the order they began. */
+export function groupTitle(entries: Entry[]): string {
+  const parts = new Map<string, string>();
+  const looked = (entry: Entry) => entry.kind === "files" && Boolean(entry.reads[0]?.preview);
+  for (const entry of entries) {
+    const key = looked(entry) ? "looked" : entry.kind;
+    if (parts.has(key)) continue;
+    const same = entries.filter((item) => item.kind === entry.kind && looked(item) === looked(entry));
+    if (entry.kind === "model") parts.set(key, `made ${plural(same.length, "model call")}`);
+    else if (entry.kind === "files") {
+      const reads = uniqueReads(same.flatMap((item) => item.reads));
+      parts.set(key, `${key === "looked" ? "looked at" : "read"} ${plural(reads.length, "file")}`);
+    } else if (entry.kind === "tool") {
+      const commands = same.reduce((total, item) => total + item.commands.length, 0);
+      const bare = same.filter((item) => item.commands.length === 0).length;
+      parts.set(key, [commands ? `ran ${plural(commands, "command")}` : "", bare ? `used ${plural(bare, "tool")}` : ""].filter(Boolean).join(", "));
+    }
+  }
+  const title = [...parts.values()].filter(Boolean).join(", ");
+  const failed = entries.filter((entry) => entry.status === "failed").length;
+  return `${title.charAt(0).toUpperCase()}${title.slice(1)}${failed ? ` · ${failed} failed` : ""}`;
+}
+
+/** The short text at the right of an action: how long it took, or that a command failed. */
+function entryMeta(entry: Entry): string {
+  if (entry.kind === "model") return entry.details[0]?.split(" · ")[0] ?? "";
+  if (entry.kind === "tool") {
+    const took = entry.commands.reduce((total, command) => total + (command.durationMs ?? 0), 0);
+    return took ? seconds(took) : "";
+  }
+  return "";
+}
+
+function Chevron({ open }: { open: boolean }) {
+  return <span className={`turn-flow__chevron${open ? " is-open" : ""}`} aria-hidden="true">›</span>;
+}
+
+function CommandView({ command }: { command: Command }) {
+  const failed = command.timedOut || (command.exitCode !== null && command.exitCode !== 0);
+  const output = [command.output, command.errors].filter(Boolean).join("\n");
+  return (
+    <div className="turn-cmd">
+      {command.dryRun ? <div className="turn-cmd__caption">Prepared, not run</div>
+        : command.cwd ? <div className="turn-cmd__caption">in {command.cwd}</div> : null}
+      <pre className="turn-cmd__line"><code>$ {command.text}</code></pre>
+      {output ? <pre className="turn-cmd__output"><code>{output}</code></pre>
+        : command.live ? <pre className="turn-cmd__output is-live"><code>{command.live}</code></pre> : null}
+      {command.timedOut ? <div className="turn-cmd__exit is-failed">Stopped: it ran past the time limit</div>
+        : failed ? <div className="turn-cmd__exit is-failed">Exit code {command.exitCode}</div>
+          : command.exited && !output ? <div className="turn-cmd__exit">No output</div> : null}
+    </div>
+  );
+}
+
+/** What one action shows when opened: the model and its cost, the files and their shapes, the commands and their output. */
+function EntryDetail({ entry }: { entry: Entry }) {
+  const files = uniqueReads(entry.reads);
+  const fileList = files.length ? (
+    <ul className="turn-act__files">
+      {files.slice(0, 40).map((read, index) => <li key={index} className={text(read.error) ? "is-failed" : undefined}>{readLine(read)}</li>)}
+      {files.length > 40 ? <li>…and {files.length - 40} more</li> : null}
+    </ul>
+  ) : null;
+  if (entry.kind === "model") {
+    return (
+      <ul className="turn-act__lines">
+        {entry.model ? <li>Model: {entry.model}</li> : null}
+        {entry.details.map((line, index) => <li key={index} className={entry.status === "failed" ? "is-failed" : undefined}>{line}</li>)}
+        {entry.status === "running" ? <li>Waiting for the answer…</li> : null}
+      </ul>
+    );
+  }
+  if (entry.kind === "files") return fileList;
+  return (
+    <>
+      {fileList}
+      {entry.commands.map((command, index) => <CommandView key={index} command={command} />)}
+      {entry.details.length ? (
+        <ul className="turn-act__lines">
+          {entry.details.map((line, index) => <li key={index} className={line.startsWith("✗") || line.startsWith("Problem:") ? "is-failed" : undefined}>{line}</li>)}
+        </ul>
+      ) : null}
+    </>
+  );
+}
+
+const hasDetail = (entry: Entry): boolean => entry.kind === "files" ? entry.reads.length > 0
+  : entry.kind === "model" ? Boolean(entry.model || entry.details.length || entry.status === "running")
+    : Boolean(entry.reads.length || entry.commands.length || entry.details.length);
+
+function Mark({ status }: { status: Entry["status"] }) {
+  return status === "running" ? <span className="thread__spinner turn-flow__mark" aria-hidden="true" />
+    : <span className={`turn-flow__mark turn-flow__dot is-${status}`} aria-hidden="true" />;
+}
+
+/** Opened while it runs, folded once done, unless the person opened or closed it themselves. */
+function useOpen(): [(key: string, fallback: boolean) => boolean, (key: string, fallback: boolean) => void] {
+  const [chosen, setChosen] = useState<Record<string, boolean>>({});
+  const isOpen = (key: string, fallback: boolean) => chosen[key] ?? fallback;
+  const toggle = (key: string, fallback: boolean) => setChosen((previous) => ({ ...previous, [key]: !(previous[key] ?? fallback) }));
+  return [isOpen, toggle];
+}
+
+function ActionRow({ entry, id, isOpen, toggle }: {
+  entry: Entry; id: string;
+  isOpen: (key: string, fallback: boolean) => boolean;
+  toggle: (key: string, fallback: boolean) => void;
+}) {
+  // A running command is opened, so its newest output line shows as it prints.
+  const fallback = entry.status === "running" && entry.kind === "tool" && entry.commands.length > 0;
+  const open = isOpen(id, fallback);
+  const detail = hasDetail(entry);
+  return (
+    <li className={`turn-act is-${entry.status}`}>
+      <button type="button" className="turn-act__head" aria-expanded={detail ? open : undefined} disabled={!detail}
+        onClick={() => toggle(id, fallback)}>
+        <Mark status={entry.status} />
+        <span className="turn-act__title">{entry.title}</span>
+        <span className="turn-act__meta">{entryMeta(entry)}</span>
+        {detail ? <Chevron open={open} /> : null}
+      </button>
+      {detail && open ? <div className="turn-act__detail"><EntryDetail entry={entry} /></div> : null}
+    </li>
+  );
+}
+
+function Flow({ items, run, busy }: { items: FlowItem[]; run: ActivityRun; busy: boolean }) {
+  const [isOpen, toggle] = useOpen();
+  if (items.length === 0) return null;
+  return (
+    <div className="turn-flow">
+      {items.map((item, itemIndex) => {
+        if (item.type === "step") {
+          const purpose = STEP_PURPOSE[item.stage.node] ?? "";
+          const status = stageStatus(item.stage, busy);
+          return (
+            <p key={`step-${item.index}`} className={`turn-flow__step${item.stage.failed ? " is-failed" : ""}`}>
+              <strong>{stepLabel(item.stage)}</strong>{purpose ? <span className="turn-flow__purpose"> — {purpose}</span> : null}
+              {status && !item.stage.running ? <span className="turn-flow__took">{status}</span> : null}
+            </p>
+          );
+        }
+        if (item.type === "note") {
+          const { entry } = item;
+          return (
+            <div key={`note-${itemIndex}`} className={`turn-flow__note is-${entry.status}`}>
+              <p>{entry.title}</p>
+              {entry.details.length ? <ul>{entry.details.map((line, index) => <li key={index}>{line}</li>)}</ul> : null}
+            </div>
+          );
+        }
+        const running = run.status === "Running" && item.entries.some((entry) => entry.status === "running");
+        const failed = item.entries.some((entry) => entry.status === "failed");
+        const open = isOpen(item.key, running);
+        return (
+          <div key={item.key} className={`turn-group${running ? " is-running" : ""}${failed ? " is-failed" : ""}`}>
+            <button type="button" className="turn-group__head" aria-expanded={open} onClick={() => toggle(item.key, running)}>
+              {running ? <span className="thread__spinner turn-flow__mark" aria-hidden="true" /> : null}
+              <span className="turn-group__title">{groupTitle(item.entries)}</span>
+              <Chevron open={open} />
+            </button>
+            {open ? (
+              <ol className="turn-group__actions">
+                {item.entries.map((entry, index) => <ActionRow key={index} entry={entry} id={`${item.key}-${index}`} isOpen={isOpen} toggle={toggle} />)}
+              </ol>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Seconds since `startedAt`, ticking while active. */
+export function useElapsed(startedAt: string, active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return undefined;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active]);
+  const begin = Date.parse(startedAt);
+  return Number.isNaN(begin) ? 0 : Math.max(0, Math.floor((now - begin) / 1000));
+}
+
 export function TurnActivity({ run, busy, incomplete }: {
   run: ActivityRun;
   busy: boolean;
   incomplete: boolean;
 }) {
-  // Open while the agent works, folded once it is done; a click is the person's choice and sticks.
-  const [chosen, setChosen] = useState<boolean | null>(null);
+  // The full step list is folded; the step lines, action groups, a status line and a closing line are shown instead.
+  const [stepsOpen, setStepsOpen] = useState(false);
   const active = run.status === "Running" && busy;
-  const open = chosen ?? (active || run.status === "Failed");
   const visible = run.stages.filter((stage) => !QUIET_NODES.has(stage.node) || stage.failed || stage.warning);
   const current = [...visible].reverse().find((stage) => stage.running);
+  const elapsed = useElapsed(run.startedAt, active);
   // A resume or a bare lifecycle record has no steps to show; an empty "0 steps" box is only noise.
   if (visible.length === 0 && !active && !incomplete) return null;
+  const entries = buildEntries(run);
+  const summary = active ? [] : summaryLines(entries);
   return (
-    <details className={`turn-activity${active ? " is-active" : ""}`} open={open}
-      onToggle={(event) => {
-        const next = (event.currentTarget as HTMLDetailsElement).open;
-        if (next !== open) setChosen(next);
-      }}>
-      <summary className="turn-activity__head">
-        <span className="turn-activity__title">
-          {active ? <span className="thread__spinner" aria-hidden="true" /> : null}
-          {active && current
-            ? `${stepLabel(current)}${nowDoing(current) ? ` — ${nowDoing(current)}` : ""}…`
-            : runSummary(run, visible, busy)}
-        </span>
-        <span className="turn-activity__status">{open ? "Hide steps" : "Show steps"}</span>
-      </summary>
+    <div className={`turn-activity turn-live${active ? " is-active" : ""}`}>
+      <Flow items={buildFlow(run, entries)} run={run} busy={busy} />
+      {active ? (
+        <div className="turn-live__now" aria-live="polite">
+          <span className="turn-live__star" aria-hidden="true">✻</span>
+          <span className="turn-live__now-text">{current ? stepLabel(current) : "Starting"}…</span>
+          <span className="turn-live__elapsed">{seconds(elapsed * 1000)}</span>
+        </div>
+      ) : (
+        <div className="turn-live__summary">
+          <strong>{runSummary(run, visible, busy)}</strong>
+          {summary.length ? <ul>{summary.map((line, index) => <li key={index}>{line}</li>)}</ul> : null}
+        </div>
+      )}
+      <details className="turn-live__steps" open={stepsOpen}
+        onToggle={(event) => setStepsOpen((event.currentTarget as HTMLDetailsElement).open)}>
+        <summary className="turn-activity__head">
+          <span className="turn-activity__status">{stepsOpen ? "Hide every step" : `Show every step (${visible.length})`}</span>
+        </summary>
       <div className="turn-activity__body">
         {incomplete ? <p className="turn-activity__note">Some activity events are missing.</p> : null}
         <ol className="turn-activity__stages">
@@ -530,6 +1031,7 @@ export function TurnActivity({ run, busy, incomplete }: {
         </ol>
         {visible.length === 0 ? <p className="turn-activity__note">Starting the request…</p> : null}
       </div>
-    </details>
+      </details>
+    </div>
   );
 }

@@ -1,3 +1,4 @@
+import { ReactNode, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ExternalLink } from "../help/ExternalLink";
@@ -34,6 +35,25 @@ function remarkSoftBreaks() {
   return (tree: MdNode) => walk(tree);
 }
 
+/** A code block with a Copy button: commands and paths are made to be pasted. */
+function CodeBlock({ children }: { children?: ReactNode }) {
+  const block = useRef<HTMLPreElement>(null);
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    const text = block.current?.innerText ?? "";
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }).catch(() => undefined);
+  };
+  return (
+    <div className="md__code">
+      <pre ref={block}>{children}</pre>
+      <button type="button" className="md__copy" onClick={copy} aria-label="Copy code">{copied ? "Copied" : "Copy"}</button>
+    </div>
+  );
+}
+
 /** Render agent-authored Markdown without allowing raw HTML into the WebView. */
 export function Markdown({
   children,
@@ -48,6 +68,9 @@ export function Markdown({
         remarkPlugins={[remarkGfm, remarkSoftBreaks]}
         skipHtml
         components={{
+          pre({ children: code }) {
+            return <CodeBlock>{code}</CodeBlock>;
+          },
           a({ href, children: linkText }) {
             if (!href || !/^https?:\/\//i.test(href)) return <span>{linkText}</span>;
             return <ExternalLink href={href}>{linkText}</ExternalLink>;

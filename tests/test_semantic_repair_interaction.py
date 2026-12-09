@@ -25,5 +25,3 @@ def test_generation_schema_constrains_output_dependent_fields():
 # contract already accepts; with two it is unknown which one they belong to.
 
 
-
-

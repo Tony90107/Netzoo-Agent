@@ -343,6 +343,19 @@ def test_a_long_turn_is_returned_in_parts_without_repeating_anything():
     assert rest.progress == []
 
 
+def test_the_server_counts_as_busy_only_while_a_turn_is_running():
+    async def scenario(service, _supervisor):
+        idle_before = service.busy()
+        first = await service.ask("go")
+        during = service.busy()
+        await service.wait(first.session_id, wait_seconds=10)
+        return idle_before, first.status, during, service.busy()
+
+    idle_before, status, during, after = _run(scenario, _scripted_worker(_two_part_turn), wait_seconds=0.3)
+    assert status == "running"
+    assert (idle_before, during, after) == (False, True, False)
+
+
 def test_cancel_with_nothing_running_says_so():
     async def scenario(service, _supervisor):
         opened = await service.ask("go")

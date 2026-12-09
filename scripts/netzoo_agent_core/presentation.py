@@ -33,6 +33,9 @@ _PROGRESS_ACTIVITY: str | None = None
 # tool records then repeat what the step list says, so they are left out. Warnings still print.
 _STEP_REPORT_ACTIVE = False
 _COMMITTED_ACTIVITY_KEYS: set[str] = set()
+# The terminal's live view (live_report.LiveReporter) when it draws the turn: the older state block
+# is then not drawn, and it is closed before the reply is printed.
+_LIVE_REPORT = None
 
 _PROGRESS_STAGE_ORDER = ("understand", "match", "next_step")
 _PROGRESS_STAGE_LABELS = {
@@ -298,6 +301,8 @@ def _apply_public_progress_event(
 def _render_or_update_progress_state(state: ProgressState) -> None:
     """Draw the current state block in place on TTYs and safely on streams."""
     global _PROGRESS_LAST_TEXT, _PROGRESS_RENDERED_LINES
+    if _LIVE_REPORT is not None:  # the live entries and status line say what is happening
+        return
     rendered = _render_progress_state(state)
     if rendered == _PROGRESS_LAST_TEXT:
         return
@@ -338,6 +343,13 @@ def enable_step_report() -> None:
     """The terminal prints the step list; see `_STEP_REPORT_ACTIVE`."""
     global _STEP_REPORT_ACTIVE
     _STEP_REPORT_ACTIVE = True
+
+
+def enable_live_report(reporter) -> None:
+    """The terminal draws the turn as live entries under a status line (live_report.py)."""
+    global _LIVE_REPORT
+    enable_step_report()
+    _LIVE_REPORT = reporter
 
 
 def print_step_lines(lines: list[str]) -> None:
@@ -610,6 +622,8 @@ def output_language_policy() -> str:
 def _clear_transient_trace() -> None:
     """Remove the temporary progress status line before printing the final answer."""
     global _TRANSIENT_TRACE_ACTIVE
+    if _LIVE_REPORT is not None:
+        _LIVE_REPORT.close()
     if PRESENTATION_MODE == "state_machine":
         _finalize_progress_state()
     if _TRANSIENT_TRACE_ACTIVE and sys.stdout.isatty():

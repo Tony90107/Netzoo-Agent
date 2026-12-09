@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from uuid import UUID
 
+from .activity import activity_scope
 from .trace_store import LocalTraceStore, TraceStorageError
 
 
@@ -73,7 +74,9 @@ class TraceRecorder:
             )
             start_ns = time.monotonic_ns()
             try:
-                update = function(state)
+                # Files read, commands started and their output inside this node (activity.py).
+                with activity_scope(lambda kind, payload: self.append(run_id, kind, node_name, payload)):
+                    update = function(state)
             except BaseException as error:
                 duration_ms = max(0, (time.monotonic_ns() - start_ns) // 1_000_000)
                 self.append(

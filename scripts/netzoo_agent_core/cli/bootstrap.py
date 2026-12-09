@@ -95,9 +95,29 @@ def resumed_session(resume_id: str) -> ResumedSession:
             pending_plan = candidate
         else:
             resumed_turn = {"plan": saved_plan, "tool_results": saved_payload.get("tool_results") or [],
-                            "evaluation": saved_payload.get("evaluation")}
+                            "evaluation": saved_payload.get("evaluation"), "preview": saved_payload.get("preview")}
     return ResumedSession(conversation, pending_plan, resumed_turn, task_state, active_usage,
                           saved_payload.get("run_id"))
+
+
+def _check_resume_profile(resume_id: str, profile_id: str) -> None:
+    """Phase 7 (2026-12-01): a session resumes only under the profile that saved it."""
+    try:
+        saved = load_session_payload(resume_id).get("profile_id") or "default"
+    except (OSError, ValueError):
+        return  # a missing or damaged session is reported where it is loaded
+    if saved != profile_id:
+        raise SystemExit(f"Session {resume_id} belongs to profile '{saved}', not '{profile_id}'; resume it with "
+                         f"--profile {saved}.")
+
+
+def _refuse_existing_session(session: str) -> None:
+    """Phase 7: --session names a new session; one that exists is continued only with --resume, never overwritten."""
+    from .. import session as session_store
+
+    if session_store._session_path(_safe_session_id(session)).exists():
+        raise SystemExit(f"Session {session} already exists. Resume it with --resume {session}, or choose another "
+                         "name.")
 
 
 def _keep_session_models(args, resume_id: str) -> None:
@@ -218,6 +238,10 @@ def bootstrap_runtime(
     ``LocalTraceStore`` first; a UI may not see an event the hash chain does
     not have.
     """
+    from ..switches import warm_code_version
+
+    warm_code_version()  # read before the first run.started needs it (see warm_code_version)
+
     from ..provider_config import llm_api_key
     from ..switches import check_environment
 
@@ -246,7 +270,10 @@ def bootstrap_runtime(
 
     resume_id = resolve_resume_id(args.resume, memory_runtime.profile_id)
     if resume_id:
+        _check_resume_profile(resume_id, memory_runtime.profile_id)
         _keep_session_models(args, resume_id)
+    elif args.session:
+        _refuse_existing_session(args.session)
     args._parsed_limits = {name: getattr(args, name) for name in _LIMIT_NAMES}
     _widen_limits_for_free_models(args)
     if min(args.router_max_tokens, args.response_max_tokens, args.max_task_tokens) <= 0:

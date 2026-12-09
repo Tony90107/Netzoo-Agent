@@ -47,14 +47,6 @@ def test_next_step_summary_explains_analysis_preparation():
     assert "prepare the matching registered workflow" in summary
 
 
-
-
-
-
-
-
-
-
 def test_direct_retrieval_action_does_not_enter_workflow_follow_up_contract():
     decision = TaskDecision(
         action="web_search",
@@ -94,16 +86,6 @@ def test_direct_retrieval_action_does_not_enter_workflow_follow_up_contract():
 
     assert context.candidate_actions == []
     assert context.candidate_workflows == []
-
-
-
-
-
-
-
-
-
-
 
 
 def test_ranked_advisory_outcome_does_not_force_a_clarification_prompt():

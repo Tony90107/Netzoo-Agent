@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
-from netzoo_agent_core.contracts.capability_check import RunVerdict  # noqa: E402
+from netzoo_agent_core.contracts.run_verdict import RunVerdict  # noqa: E402
 from netzoo_agent_core.interpretation.run_check import request_sha256  # noqa: E402
 
 

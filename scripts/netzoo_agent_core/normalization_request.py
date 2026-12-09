@@ -17,9 +17,10 @@ import re
 from typing import TYPE_CHECKING
 
 from .contracts import InputEvidence, RequestedOutcome, TaskDecision
-from .contracts.normalization import NeedReading, NormalizationChoice
+from .contracts.normalization import NeedReading, NormalizationChoice, log_transform_value
 from .data.normalization import METHOD_LABELS, raw_count_signal
 from .interpretation.extraction import _task_path
+from .log_request import AUTO_LOG_NEXT, log_request
 from workflow_registry import ACTION_DEFINITIONS
 
 from .method_names import LIONESS_FAMILY, bare_lioness, registered_workflows
@@ -32,7 +33,9 @@ if TYPE_CHECKING:
 __all__ = [
     "CHAINABLE_ACTIONS", "NEED_METHODS", "build_normalization_decision", "chained_action", "decision_from_needs",
     "method_named", "methods_for_needs", "named_methods", "verified_needs", "METHOD_OPTION_LINES", "method_choice_evidence",
-    "normalize_first_request", "with_raw_count_note", "SMOOTH_QUANTILE_NOTE",
+    "normalize_first_request", "with_raw_count_note", "SMOOTH_QUANTILE_NOTE", "log_transform_named",
+    "log_transform_value", "with_log_choice", "AUTO_LOG_NEXT", "log_option_request", "unlogged_normalized_input",
+    "unlogged_input_line", "redo_with_log_request", "batch_requested", "batch_file_evidence",
 ]
 
 _METHOD_WORDS = {
@@ -142,13 +145,18 @@ def _request_paths(task: str) -> dict[str, str]:
     other workflows; here, with the groups file and the output taken out, a single path left can only be the matrix.
     """
     paths: dict[str, str] = {}
-    for field in ("groups_file", "gene_lengths_file", "output_file", "expression_file"):
+    for field in ("groups_file", "gene_lengths_file", "batch_file", "output_file", "expression_file"):
         if value := _task_path(task, field):
             paths[field] = value.rstrip(_TRAILING)
     if "groups_file" not in paths and (
         found := re.search(r"\b(?:groups?|tissues?|conditions?)\b[^/~\n]{0,40}?\s((?:/|\./|\.\./|~)\S+|\S+\.(?:tsv|txt|csv|tab))", task, re.I)
     ) and is_path_token(found.group(1).rstrip(_TRAILING)):
         paths["groups_file"] = found.group(1).rstrip(_TRAILING)
+    if "batch_file" not in paths and (  # 2026-12-06: "batches in data/b.tsv", never "batch effects in <the matrix>"
+        found := re.search(r"\bbatch(?:es)?\b(?!\s*[- ]?(?:effects?|correct|adjust|remov))[^/~\n]{0,30}?\s"
+                           r"((?:/|\./|\.\./|~)\S+|\S+\.(?:tsv|txt|csv|tab))", task, re.I)
+    ) and is_path_token(found.group(1).rstrip(_TRAILING)):
+        paths["batch_file"] = found.group(1).rstrip(_TRAILING)
     if "gene_lengths_file" not in paths and (
         found := re.search(r"\blengths?\b[^/~\n]{0,40}?\s((?:/|\./|\.\./|~)\S+|\S+\.(?:tsv|txt|csv|tab))", task, re.I)
     ) and is_path_token(found.group(1).rstrip(_TRAILING)):
@@ -230,6 +238,57 @@ def _in_named_folder(task: str, paths: dict[str, str]) -> dict[str, str]:
             for field, value in paths.items()}
 
 
+def log_transform_named(task: str) -> str | None:
+    """log2p1 or log1p when the request asks for log(x+1) of the normalized values (`log_request.log_request`)."""
+    return log_request(task).value
+
+
+def with_log_choice(decision: TaskDecision, task: str) -> TaskDecision:
+    """normalize_expression with the log step the request asks for, says not to take, or (nothing said) the one its
+    next step takes on its own (`AUTO_LOG_NEXT`)."""
+    if decision.action != "normalize_expression":
+        return decision
+    asked = log_request(task)
+    if asked.value:
+        return decision.model_copy(update={"log_transform": asked.value, "log_choice": "asked"})
+    if asked.stated:
+        return decision.model_copy(update={"log_transform": None, "log_choice": "declined"})
+    if decision.then_action in AUTO_LOG_NEXT:
+        return decision.model_copy(update={"log_transform": "log2p1", "log_choice": "auto"})
+    if decision.log_choice == "auto":  # the next step changed; what was added for the old one goes
+        return decision.model_copy(update={"log_transform": None, "log_choice": None})
+    return decision
+
+
+# ComBat-seq (2026-12-06, user): asked for by name or as the act of correcting batch effects; a batch file given is
+# the same request. Never when the request says not to.
+_BATCH_WORDS = re.compile(
+    r"combat(?:[- _]?seq)?|\bbatch(?:es)?[- ](?:effects?|correct\w*|adjust\w*|remov\w*)"
+    r"|\b(?:correct|adjust|remove)\w*\s+(?:for\s+)?(?:the\s+)?(?:sequencing\s+)?batch(?:es)?\b"
+    r"|批次(?:效應|校正|效果|差異)|(?:去除|校正|移除)批次",
+    re.I,
+)
+_BATCH_NEGATED = re.compile(
+    r"\b(?:do\s*n[o']t|never|without|no|skip|not)\s+(?:\w+\s+){0,2}?(?:batch|combat)"
+    r"|(?:不要|不用|不需要|別|勿|不)\s*(?:做|進行)?\s*(?:批次|combat)",
+    re.I,
+)
+
+
+def batch_requested(task: str) -> bool:
+    """The request asks for ComBat-seq batch correction."""
+    return bool(_BATCH_WORDS.search(task or "")) and not _BATCH_NEGATED.search(task or "")
+
+
+def batch_file_evidence(decision: TaskDecision) -> list[InputEvidence]:
+    """A batch correction asked for without a batch file: the file is asked for (sample, batch)."""
+    if decision.action != "normalize_expression" or not decision.batch_correction or decision.batch_file:
+        return []
+    return [InputEvidence(field="batch_file", status="missing", reason=(
+        "ComBat-seq needs to know each sample's batch: give a tab-separated file with two columns, sample and batch, "
+        "no header, naming every sample of the matrix. It corrects the raw counts before the normalization."))]
+
+
 def build_normalization_decision(
     task: str, method: str | None, choice: NormalizationChoice,
 ) -> TaskDecision:
@@ -238,8 +297,10 @@ def build_normalization_decision(
     label = METHOD_LABELS[method] if method else " or ".join(METHOD_LABELS[c] for c in choice.candidates)
     if method == "snail" and not re.search(r"(?<![A-Za-z0-9])(?:py)?snail(?![A-Za-z0-9])", task, re.I) and _METHODS["snail"].search(task):
         label += SMOOTH_QUANTILE_NOTE
-    return TaskDecision(
-        **_in_named_folder(task, _request_paths(task)),
+    paths = _in_named_folder(task, _request_paths(task))
+    return with_log_choice(TaskDecision(
+        **paths,
+        batch_correction=True if paths.get("batch_file") or batch_requested(task) else None,
         action="normalize_expression", in_scope=True, should_execute=True,
         intent_type="prepare_input", confidence=1.0,
         reason=f"Normalize the expression matrix with {label}.",
@@ -251,7 +312,7 @@ def build_normalization_decision(
         then_action=then_action,
         normalization_method=method,
         normalization_choice=choice,
-    )
+    ), task)
 
 
 def decision_from_needs(task: str, needs: list[NeedReading]) -> TaskDecision:
@@ -375,3 +436,112 @@ def _already_normalized(expression: str, task: str) -> bool:
     except (OSError, ValueError):
         pass
     return bool(task and (_NORMALIZED_WORDS.search(task) or non_count_scale(task)))
+
+
+def log_option_request(plan) -> tuple[str, str, str] | None:
+    """The plan card's one-click log step for a normalization plan (2026-12-06, user: no set words to type): "Add
+    log2(x+1)" when the plan has none, "Leave out log2(x+1)" when it has one. Returns (label, description, request):
+    the request names the plan's own matrix, method, files and next steps, so only the log step changes."""
+    decision = plan.decision or {}
+    if plan.workflow != "NORMALIZE-EXPRESSION" or not decision.get("normalization_method"):
+        return None
+    values = {item.field: item.value for item in plan.evidence if item.value}
+    if not (matrix := values.get("expression_file") or decision.get("expression_file")):
+        return None
+    request = f"Normalize the expression matrix expression_file={matrix} normalization_method={decision['normalization_method']}"
+    for field in ("groups_file", "gene_lengths_file", "batch_file"):
+        if values.get(field):
+            request += f" {field}={values[field]}"
+    if decision.get("snail_aggregation"):
+        request += f" snail_aggregation={decision['snail_aggregation']}"
+    provided = next((item for item in plan.evidence if item.field == "output_file" and item.status == "provided"), None)
+    if provided is not None:
+        request += f" output_file={provided.value}"
+    if decision.get("log_transform"):
+        label, request = "Leave out log2(x+1)", request + " log_transform=none"
+        description = "Plans the same normalization without the log step: the matrix stays on its normalized scale."
+    else:
+        label, request = "Add log2(x+1)", request + " log_transform=log2p1"
+        description = ("Plans the same normalization, then takes log2(x+1) of the normalized values; nothing runs "
+                       "until you approve it.")
+    from workflow_registry import workflow_name
+
+    for action in [decision.get("then_action"), *(decision.get("later_actions") or [])]:
+        if action:
+            request += f", then run {workflow_name(action)}"
+    request += "." + "".join(f" {name}={value};" for name, value in (decision.get("chain_settings") or {}).items())
+    return label, description, request
+
+
+def unlogged_normalized_input(plan) -> dict | None:
+    """The normalization record of the matrix a PANDA, LIONESS-PANDA or PCA / t-SNE / UMAP plan reads, when that
+    matrix was normalized here without the log step and the request then did not decline it (2026-12-06: the same
+    data must get the same log step whether "normalize, then PANDA" was one request or two)."""
+    import json
+
+    from .data.normalization import normalization_record_path
+    from .data.paths import _resolve_user_path
+    from .log_request import AUTO_LOG_WORKFLOWS
+
+    if plan.workflow not in AUTO_LOG_WORKFLOWS or plan.status == "respond_only":
+        return None
+    field = "table_file" if plan.workflow == "DIMENSION-REDUCTION" else "expression_file"
+    matrix = next((item.value for item in plan.evidence if item.field == field and item.value), None)
+    if not matrix:
+        return None
+    try:
+        record = json.loads(normalization_record_path(_resolve_user_path(matrix)).read_text())
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if record.get("log_transform") or record.get("log_choice") == "declined" or not record.get("method"):
+        return None
+    return record
+
+
+def _project_path(path: str) -> str:
+    from .presentation import _display_path
+    from pathlib import Path
+
+    return _display_path(Path(path)) if path.startswith("/") else path
+
+
+def unlogged_input_line(plan) -> str:
+    """The plan line for `unlogged_normalized_input`, or empty."""
+    record = unlogged_normalized_input(plan)
+    if record is None:
+        return ""
+    from .log_request import AUTO_LOG_NEXT
+
+    action = (plan.decision or {}).get("action")
+    why = AUTO_LOG_NEXT.get(action, "").split(";", 1)[0].removeprefix("added ").removeprefix("because ")
+    return (f"- Not log-transformed: this matrix was normalized with {METHOD_LABELS.get(record['method'], record['method'])}"
+            f" without log2(x+1). A normalization planned together with {plan.workflow} takes log2(x+1) first"
+            + (f" ({why})" if why else "") + ". 'Redo with log2(x+1)' normalizes "
+            f"{_project_path(record.get('expression_file', ''))} again and takes log2(x+1), then plans {plan.workflow}.")
+
+
+def redo_with_log_request(plan) -> str | None:
+    """The request 'Redo with log2(x+1)' submits: the same normalization of the same raw matrix with the log step,
+    then the plan's workflow with its other input files (and, for PCA / t-SNE / UMAP, its settings)."""
+    record = unlogged_normalized_input(plan)
+    if record is None or not record.get("expression_file"):
+        return None
+    request = (f"Normalize the expression matrix expression_file={_project_path(record['expression_file'])} "
+               f"normalization_method={record['method']} log_transform=log2p1")
+    batch = record.get("batch_correction") or {}
+    for field, value in (("groups_file", record.get("groups_file") or batch.get("groups_file")),
+                         ("gene_lengths_file", record.get("gene_lengths_file")), ("batch_file", batch.get("batch_file"))):
+        if value:
+            request += f" {field}={_project_path(value)}"
+    decision = plan.decision or {}
+    others = [f"{item.field}={item.value}" for item in plan.evidence
+              if item.value and item.field in INPUT_ROLE_FIELDS and item.field not in ("expression_file", "table_file")]
+    if plan.workflow == "DIMENSION-REDUCTION":
+        from .data.dimension_reduction import METHOD_LABELS as DIMRED_LABELS
+
+        method = decision.get("reduction_method") or "pca"
+        held = "".join(f" DIMENSION-REDUCTION.{field}={decision[field]};" for field in _DIMRED_SETTINGS
+                       if decision.get(field) not in (None, ""))
+        held += "".join(f" DIMENSION-REDUCTION.{item};" for item in others if item.startswith("groups_file="))
+        return f"{request}, then run {DIMRED_LABELS[method]} (DIMENSION-REDUCTION) on the normalized matrix.{held}"
+    return f"{request}, then run {plan.workflow}" + (" with " + " ".join(others) if others else "") + "."

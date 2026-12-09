@@ -1,4 +1,6 @@
 """Optional release gate: skipped coverage is not passing coverage."""
+import os
+
 import pytest
 
 
@@ -16,8 +18,11 @@ def isolated_gene_authority(tmp_path_factory, monkeypatch):
     """
     from netzoo_agent_core.switches import SWITCHES
 
+    ablate = os.environ.get("NETZOO_TEST_ABLATE", "")  # phase 5: which tests hold each lean rule
     for name in SWITCHES:
         monkeypatch.delenv(name, raising=False)
+    if ablate:
+        monkeypatch.setenv("NETZOO_LEAN_RULES_OFF", ablate)
     monkeypatch.setenv("NETZOO_GENE_ONLINE_LOOKUP", "off")
     # Sidebar titles call the router model in a thread; tests never reach a provider.
     monkeypatch.setenv("NETZOO_AUTO_TITLE", "off")

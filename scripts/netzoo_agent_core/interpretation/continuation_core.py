@@ -18,7 +18,7 @@ from __future__ import annotations
 from workflow_registry import OUTPUT_CAPABILITIES, workflow_name
 
 from ..capability_sheet import produced_text
-from ..contracts.capability_check import APPROVING_RUN_VERDICTS
+from ..contracts.run_verdict import APPROVING_RUN_VERDICTS
 from ..contracts.core_decision import ClarifyNeed, CoreDecision, DeclinedPart
 
 __all__ = ["boundary", "continuation_core", "with_core"]

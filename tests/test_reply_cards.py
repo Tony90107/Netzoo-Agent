@@ -103,12 +103,6 @@ LUNG = ("We just finished RNA-seq on a batch of lung cancer tissues, and we also
         "cooperate in complexes. What method should we use to build this network?")
 
 
-
-
-
-
-
-
 def _lung_tie():
     return decision([reading("regulatory_network", [], ["tf"], granularity="unknown")],
                     capability_match_status="ambiguous",
@@ -125,9 +119,6 @@ READINGS_TASK = (
 
 
 # -- whole cards through respond() ---------------------------------------------
-
-
-
 
 
 def test_no_card_without_a_real_policy_or_while_a_wizard_is_asking():
@@ -168,10 +159,6 @@ def test_a_completed_run_offers_its_outputs():
     assert outputs.resolution == "open_outputs" and outputs.paths == ["outputs/sessions/abc/panda.tsv"]
 
 
-
-
-
-
 # -- option lines from the user's side (2026-10-02 feedback on Test 1) -------------
 
 
@@ -179,17 +166,11 @@ def _asking(made):
     return made.model_copy(update={"clarification_question": "Which modeling assumption best matches your experiment?"})
 
 
-
-
-
-
 # -- r5 display fixes (Log 330) -------------------------------------------------
 
 def _prompt(name: str) -> str:
     import json
     return json.loads((ROOT / "tests" / "fixtures" / "logs" / "test10-2026-10-03" / "prompts.json").read_text())[name]
-
-
 
 
 def _prior_gap(alternatives):

@@ -53,8 +53,6 @@ from ..cli.clarification import (
     custom_clarification_prompt,
     input_confirmation_prompt,
     parse_clarification_assignments,
-    preference_confirmation_prompt,
-    preference_continuation,
 )
 from ..cli.follow_up import (
     build_follow_up_context, build_next_turn_prompt, build_workflow_continuation, chain_next, with_prior_inputs,
@@ -78,6 +76,7 @@ from .task_updates import after_turn, reply_answers, unanswered_round
 from .transcript_archive import compact_and_archive
 from .view import Event, Prompt, Stop, Turn
 from ..framework_compat import HumanMessage
+from ..interpretation.lean_view import not_done_note
 
 __all__ = ["ConversationMachine"]
 
@@ -117,6 +116,13 @@ class ConversationMachine:
         self._awaiting: Prompt | None = None
         if (turn := getattr(runtime, "resumed_turn", None)) and self.state.pending_plan is None:
             self._restore_follow_up(turn)
+            if (saved := turn.get("preview")) and self.state.next_prompt.kind == "dry_run":
+                # Phase 7: the saved preview, so /execute works after a resume; the execution turn plans and evaluates
+                # the plan again, and a changed input file stops it (harness repair P4).
+                self.state.preview = PreviewState(
+                    task=saved["task"], workflow=saved.get("workflow"), plan=WorkflowPlan.model_validate(saved["plan"]),
+                    plan_evaluation=saved.get("plan_evaluation"), requirements=saved.get("requirements"),
+                    input_revisions=saved.get("input_revisions"))
 
     def _restore_follow_up(self, turn: dict) -> None:
         """Log 410: a resumed session answers its last turn, as the loop that ran it would have.
@@ -206,23 +212,9 @@ class ConversationMachine:
         state = self.state
         plan = state.pending_plan
         if plan.status == "needs_confirmation":
-            if not plan.preference_proposals:
-                body = input_confirmation_prompt(
-                    plan,
-                    correction=state.input_confirmation_correction,
-                )
-                kind = "input_confirmation"
-            else:
-                body = preference_confirmation_prompt(plan)
-                kind = "preference_confirmation"
-            noninteractive = "\n" + (
-                input_confirmation_prompt(
-                    plan,
-                    correction=state.input_confirmation_correction,
-                )
-                if not plan.preference_proposals
-                else preference_confirmation_prompt(plan)
-            )
+            body = input_confirmation_prompt(plan, correction=state.input_confirmation_correction)
+            kind = "input_confirmation"
+            noninteractive = "\n" + body
         else:
             body = (
                 custom_clarification_prompt(plan, state.clarification_selections)
@@ -271,8 +263,6 @@ class ConversationMachine:
             return self._submit_execution_confirmation(answer)
         if prompt.kind == "input_confirmation":
             return self._submit_input_confirmation(answer)
-        if prompt.kind == "preference_confirmation":
-            return self._submit_preference_confirmation(answer)
         if prompt.kind == "clarification":
             return self._submit_clarification(answer)
         return self._submit_main(answer)
@@ -357,34 +347,6 @@ class ConversationMachine:
                 ]
             state.input_confirmation_correction = False
         return self._accept_task(task)
-
-    def _submit_preference_confirmation(self, answer: str) -> list[Event]:
-        state = self.state
-        plan = state.pending_plan
-        if (events := self._interactive_control(answer)) is not None:
-            return events
-        if answer.casefold() in _EXIT_WORDS:
-            self.stop(0)
-            return []
-        approved = answer.casefold() in {"y", "yes"}
-        events: list[Event] = []
-        if approved:
-            profile_id = self.runtime.memory.profile_id
-            self.runtime.memory.profile_store.confirm(
-                profile_id,
-                plan.preference_proposals,
-            )
-            events.append(
-                Event(
-                    "notice",
-                    _ui_text("Saved confirmed preferences to profile ")
-                    + f"'{profile_id}'.",
-                )
-            )
-        else:
-            events.append(_notice("Preference changes were not saved."))
-        task = preference_continuation(plan, approved)
-        return events + self._accept_task(task)
 
     def _clarification_context(self) -> tuple[bool, bool, str | None]:
         state = self.state
@@ -805,13 +767,20 @@ class ConversationMachine:
         state.conversation, events = compact_and_archive(self.runtime, state.session_id, result["messages"])
         state.active_usage = result.get("token_usage")
         state.task_state = after_turn(state.task_state, result, task)
+        plan = WorkflowPlan.model_validate(result["plan"])
+        dry_run = state.pending_plan is None and plan.status not in {"needs_input", "needs_confirmation"} and any(
+            item.get("status") == "dry_run" for item in result.get("tool_results") or [])
         save_session(
             state.session_id,
             state.conversation,
-            {**result, "task_state": state.task_state.model_dump(mode="json") if state.task_state else None},
+            {**result, "task_state": state.task_state.model_dump(mode="json") if state.task_state else None,
+             # phase 7: the preview this turn shows, kept so a resumed session can still /execute it
+             "preview": {"task": task, "workflow": plan.workflow, "plan": plan.model_dump(mode="json"),
+                         "plan_evaluation": result.get("plan_evaluation"),
+                         "requirements": result.get("request_requirements"),
+                         "input_revisions": result.get("input_revisions")} if dry_run else None},
             profile_id=self.runtime.memory.profile_id,
         )
-        plan = WorkflowPlan.model_validate(result["plan"])
         state.pending_plan = (
             plan if plan.status in {"needs_input", "needs_confirmation"} else None
         )
@@ -852,6 +821,11 @@ class ConversationMachine:
                 state.clear_preview()
         self._remember_turn(result, task)
         if state.pending_plan is not None:
+            # A partial plan still waiting on inputs shows only its question; the part no workflow does is named
+            # here, or the user never learns it was left out (2026-12-06, C3 over MCP).
+            note = not_done_note(result)
+            if note:
+                events.append(_notice(note))
             self.runtime.recorder.pause_run(
                 state.run_id,
                 {"reason": state.pending_plan.status},

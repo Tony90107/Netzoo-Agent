@@ -43,6 +43,7 @@ _FILE_INPUT_FIELDS = frozenset(
         "design_file",
         "groups_file",
         "gene_lengths_file",
+        "batch_file",
         "motif_file",
         "ppi_file",
         "mirna_file",
@@ -56,6 +57,7 @@ _FILE_INPUT_FIELDS = frozenset(
         "omics_layer_2",
         "cell_expression_file",
         "cell_metadata_file",
+        "metadata_file",  # DIMENSION-REDUCTION: the table the points are coloured from (2026-12-06)
     }
 )
 
@@ -698,6 +700,8 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
                          if name in action), "coexpression" if "lioness" in action else "panda")
             if action in ("normalize_expression", "reduce_dimensions"):  # named after its method, not "-panda"
                 mode = decision.normalization_method or "normalized" if action == "normalize_expression" else decision.reduction_method or "pca"
+                if action == "normalize_expression" and decision.log_transform:  # 2026-12-06: never over the unlogged one
+                    mode += f"-{decision.log_transform}"
             if "lioness" in action:
                 aggregate, sample_specific = _default_lioness_outputs(mode, seed, default_output_dir)
                 value = aggregate if field_name == "output_file" else sample_specific
@@ -888,6 +892,9 @@ def _build_evidence_ledger(context: _PlanningContext) -> list[InputEvidence]:
             context.preflight_errors.append(
                 f"BONOBO handoff identity could not be validated: {error}"
             )
+    from ..dimred_request import metadata_file_evidence  # colouring by a column without the table (2026-12-06)
+
+    evidence.extend(metadata_file_evidence(decision))
     return evidence
 
 

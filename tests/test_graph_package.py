@@ -40,18 +40,6 @@ def test_invoke_graph_turn_translates_keyboard_interrupt():
         graph.invoke_graph_turn(InterruptedApp(), {"messages": []})
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 def test_response_reports_no_exact_workflow_for_glasso_bayesian_optimization():
     response_module = importlib.import_module("netzoo_agent_core.graph.response")
     task = (
@@ -86,12 +74,6 @@ def test_response_reports_no_exact_workflow_for_glasso_bayesian_optimization():
     assert "not Bayesian Optimization" in content
     assert "likely looking for" not in content
     assert "Selected path" not in content
-
-
-
-
-
-
 
 
 def test_graph_is_a_package_with_factory_child():
@@ -210,24 +192,6 @@ def test_cobra_to_panda_boundary_response_reads_latest_message():
     assert "cannot be used directly as PANDA expression input" in result["messages"][0].content
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_record_event_uses_run_id_and_exact_payload():
     context_module = importlib.import_module("netzoo_agent_core.graph.context")
     calls = []
@@ -310,8 +274,6 @@ def test_response_module_is_internal():
     response = importlib.import_module("netzoo_agent_core.graph.response")
     assert response.__all__ == []
     assert not hasattr(graph, "respond")
-
-
 
 
 class _FakeRecorder:
@@ -410,8 +372,6 @@ def test_factory_is_dependency_assembly_only():
     assert "def classify_task" not in source
     assert "def respond" not in source
     assert "add_edge" not in source
-
-
 
 
 def test_graph_internal_helpers_do_not_leak():

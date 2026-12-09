@@ -131,11 +131,16 @@ def _path_candidates(task: str, nearby: Path | None) -> list[Path]:
 
 
 def _preview(path: Path) -> str:
+    from ..activity import report, shown_path
+
     try:
         with path.open("rb") as source:
             data = source.read(_MAX_PREVIEW_CHARS)
     except OSError as error:
+        report("file.read", {"label": "preview", "path": shown_path(str(path)), "preview": True,
+                             "error": type(error).__name__})
         return f"<unreadable: {type(error).__name__}>"
+    report("file.read", {"label": "preview", "path": shown_path(str(path)), "preview": True})
     return data.decode("utf-8", errors="replace").replace("\x00", " ").strip()
 
 

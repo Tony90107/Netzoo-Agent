@@ -15,7 +15,7 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.websockets import WebSocketDisconnect
@@ -244,6 +244,14 @@ def create_app(*, token: str, supervisor: SessionSupervisor | None = None) -> Fa
             "version": result.version,
             "total_columns": result.total_columns,
         }
+
+    @app.get("/v1/files/image")
+    def file_image(
+        path: str = Query(max_length=1024),
+        _scope: None = Depends(require_token),
+    ) -> Response:
+        body, media_type = files.image(path)
+        return Response(content=body, media_type=media_type, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     def _host(relative: str) -> str:
         """The path as the user would find it, when the shell said where.

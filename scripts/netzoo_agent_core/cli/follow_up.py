@@ -266,6 +266,8 @@ def build_follow_up_context(
     prior_user_goal: str,
 ) -> FollowUpContext:
     """Build trusted conversational context without prior assistant prose."""
+    from ..lean.brief import bounded
+
     plan = WorkflowPlan.model_validate(state["plan"])
     decision = TaskDecision.model_validate(plan.decision)
     from ..reply_cards.lean_choices import lean_workflow_actions
@@ -287,7 +289,9 @@ def build_follow_up_context(
     # CLI after the tool result has already been recorded.
     workflow_candidates = [action for action in candidates if action in RUN_ACTIONS]
     return FollowUpContext(
-        prior_user_goal=prior_user_goal[-4000:],
+        # Phase 7.1: the head (the original request) and the tail (the newest reply) both stay; the tail alone dropped
+        # the request first.
+        prior_user_goal=bounded(prior_user_goal, 4000, head=1500),
         prompt_kind=prompt.kind,
         prompt_question=prompt.question,
         allow_workflow_continuation=prompt.allow_workflow_continuation,
@@ -432,7 +436,7 @@ def build_workflow_continuation(
         # this workflow's (PANDA must not write over the normalized matrix it reads).
         parameters = {
             field: value for field, value in parameters.items()
-            if field not in OUTPUT_ROLE_FIELDS and field not in {"groups_file", "snail_aggregation"}
+            if field not in OUTPUT_ROLE_FIELDS and field not in {"groups_file", "snail_aggregation", "log_transform", "batch_file"}
         }
         parameters.update(prompt.carried_inputs)
     if prompt.carried_parameters and action == prompt.continuation_action:

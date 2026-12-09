@@ -16,7 +16,9 @@ import warnings
 from pathlib import Path
 
 from netzoo_agent_core.data.normalization import (
+    LOG_TRANSFORMS,
     SNAIL_AGGREGATIONS,
+    apply_log_transform,
     load_normalization_inputs,
     normalization_record_path,
 )
@@ -39,13 +41,28 @@ def main() -> int:
     parser.add_argument("-m", "--aggregation", default="median", choices=SNAIL_AGGREGATIONS)
     parser.add_argument("-t", "--threshold", type=float, default=0.25)
     parser.add_argument("-c", "--cutoff", type=float, default=0.15)
+    parser.add_argument("-b", "--batch", default="", help="sample-to-batch file: ComBat-seq first (2026-12-06)")
+    parser.add_argument("--log-transform", default="", choices=("", *LOG_TRANSFORMS),
+                        help="take log(x+1) (log1p) or log2(x+1) (log2p1) of the normalized values")
     args = parser.parse_args()
 
-    inputs = load_normalization_inputs(args.expression, args.output, args.groups)
+    inputs = load_normalization_inputs(args.expression, args.output, args.groups, batch_file=args.batch)
     if inputs.errors:
         for error in inputs.errors:
             print(f"error: {error}", file=sys.stderr)
         return 2
+    batch_record, batch_summary = None, ""
+    if inputs.batches is not None:  # ComBat-seq on the raw counts; SNAIL normalizes its adjusted counts
+        from netzoo_agent_core.data.batch_correction import run_combat_seq
+
+        try:
+            inputs.expression, batch_record, batch_summary = run_combat_seq(inputs.expression, inputs.batches,
+                                                                            inputs.groups)
+        except RuntimeError as error:
+            print(f"error: ComBat-seq failed: {error}", file=sys.stderr)
+            return 2
+        batch_record.update({"batch_file": str(inputs.batch_path), "batch_sha256": checksum(inputs.batch_path),
+                             "groups_file": str(inputs.groups_path) if inputs.groups_path else None})
 
     # PySNAIL's tqdm progress bars would fill the tool report's stderr.
     os.environ.setdefault("TQDM_DISABLE", "1")
@@ -75,6 +92,14 @@ def main() -> int:
     output = inputs.output_path
     output.parent.mkdir(parents=True, exist_ok=True)
     normalized.to_csv(output, sep="\t", index_label="gene", float_format="%.10g")
+    log_label = None
+    if args.log_transform:
+        try:
+            log_label = apply_log_transform(output, args.log_transform)
+        except ValueError as error:
+            output.unlink(missing_ok=True)
+            print(f"error: {error}", file=sys.stderr)
+            return 2
 
     affected_genes = {
         _sample_name(key): int(count)
@@ -101,17 +126,22 @@ def main() -> int:
         "trimmed_mean_cutoff": args.cutoff,
         "genes": int(normalized.shape[0]),
         "samples": int(normalized.shape[1]),
-        "scale": "count scale (not log-transformed)",
+        "scale": f"count scale, then {log_label}" if log_label else "count scale (not log-transformed)",
+        "log_transform": args.log_transform or None,
+        "log_pseudocount": 1 if args.log_transform else None,
         "affected_samples": affected_samples,
         "affected_genes_per_sample": affected_genes,
+        "batch_correction": batch_record,
         "output_file": str(output),
         "output_sha256": checksum(output),
     }
     normalization_record_path(output).write_text(json.dumps(manifest, indent=2) + "\n")
+    if batch_summary:
+        print(batch_summary)
     print(
         f"SNAIL normalization complete: {manifest['genes']} genes x {manifest['samples']} samples, "
         f"{aggregation_used} aggregation, {affected_samples} sample(s) with genes affected by "
-        "qsmooth tie averaging."
+        "qsmooth tie averaging." + (f" Then {log_label}." if log_label else "")
     )
     return 0
 

@@ -17,7 +17,7 @@ from .discovery import (
     reusable_episode_inputs,
     _unlabeled_input_bindings,  # noqa: F401 -- internal compatibility facade
 )
-from .extraction import INPUT_LABELS, _mentions_unspecified_data_directory, _task_path, documentation_library_for_task, extract_preference_proposals
+from .extraction import INPUT_LABELS, _mentions_unspecified_data_directory, _task_path, documentation_library_for_task
 from .hydration import hydrate_router_decision
 from .provider_fallback import _is_fatal_exception
 
@@ -38,7 +38,6 @@ __all__ = [
     "_task_path",
     "_mentions_unspecified_data_directory",
     "documentation_library_for_task",
-    "extract_preference_proposals",
     "hydrate_router_decision",
     "_is_fatal_exception",
     "_best_named_file",

@@ -1,4 +1,4 @@
-"""Clarification and preference-confirmation interaction."""
+"""Clarification interaction: the input wizard and the input confirmation."""
 
 from __future__ import annotations
 
@@ -35,8 +35,6 @@ __all__ = [
     "input_choice",
     "clarification_prompt",
     "custom_clarification_prompt",
-    "preference_confirmation_prompt",
-    "preference_continuation",
     "input_confirmation_prompt",
     "input_confirmation",
 ]
@@ -261,26 +259,6 @@ def custom_clarification_prompt(
 ) -> str:
     """Render the explicitly requested per-field composition wizard."""
     return _render_clarification_prompt(plan, selected, custom=True)
-
-def preference_confirmation_prompt(plan: WorkflowPlan) -> str:
-    lines = [_ui_text("Save these long-term preferences? [y/N]")]
-    for proposal in plan.preference_proposals:
-        lines.append(f"- {proposal.key} = {proposal.value}")
-    lines.append(_ui_text("Confirmation > "))
-    return "\n".join(lines)
-
-def preference_continuation(plan: WorkflowPlan, approved: bool) -> str:
-    marker = (
-        "PREFERENCE_CONFIRMATION_APPROVED"
-        if approved
-        else "PREFERENCE_CONFIRMATION_REJECTED"
-    )
-    decision = TaskDecision.model_validate(plan.decision)
-    return (
-        f"{marker}. Continue the previous {plan.workflow} task with action "
-        f"{decision.action}. Do not propose these preference updates again in this turn."
-    )
-
 
 def workflow_input_label(field: str, action: str | None) -> str:
     """The input's label in the active workflow's words: an output folder is named after the workflow that writes it

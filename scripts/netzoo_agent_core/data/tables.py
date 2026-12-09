@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from .. import settings
+from ..activity import report, shown_path
 from netzoo_table_io import (
     read_table as _read_table,
     table_read_info as _table_read_info,
@@ -23,6 +24,7 @@ from .gene_validation import (
     validate_gene_identifiers,
 )
 
+from .identifiers import _identifier_namespace, _namespace_union  # noqa: F401 - re-exported
 from .paths import _resolve_user_path
 
 __all__ = [
@@ -120,61 +122,6 @@ def _header_role(value: object) -> str:
     return "unknown"
 
 
-_ENSEMBL_GENE = re.compile(r"^ENS[A-Z0-9]*G[0-9]+(?:\.[0-9]+)?(?:_PAR_Y)?$", re.I)  # GENCODE Y copy
-_ENSEMBL_TRANSCRIPT = re.compile(r"^ENS[A-Z0-9]*T[0-9]+(?:\.[0-9]+)?(?:_PAR_Y)?$", re.I)
-_SYMBOL_LIKE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*$")
-# High enough that a genuinely mixed file stays opaque, low enough that a
-# handful of spreadsheet-mangled labels do not disable the whole axis.
-_DOMINANT_NAMESPACE_RATIO = 0.9
-_DOMINANT_NAMESPACE_MIN_IDENTIFIERS = 10
-
-
-def _identifier_namespace(values: object) -> str:
-    """Infer a conservative identifier namespace from observed values.
-
-    This is intentionally a namespace observation, not an online gene database
-    lookup. Numeric IDs may be Entrez IDs, and symbol-like IDs may belong to a
-    non-human organism or a project-local namespace.
-    """
-    identifiers = [str(value).strip() for value in values if str(value).strip()]
-    if not identifiers:
-        return "unknown"
-    if all(_ENSEMBL_GENE.fullmatch(value) for value in identifiers):
-        return "ensembl_gene"
-    if all(_ENSEMBL_TRANSCRIPT.fullmatch(value) for value in identifiers):
-        return "ensembl_transcript"
-    if all(value.isdigit() for value in identifiers):
-        return "numeric_identifier"
-    if all(_SYMBOL_LIKE.fullmatch(value) for value in identifiers):
-        return "symbol_like"
-    if any(
-        _ENSEMBL_GENE.fullmatch(value) or _ENSEMBL_TRANSCRIPT.fullmatch(value)
-        for value in identifiers
-    ):
-        return "mixed_ensembl"
-    # A real expression matrix routinely carries a few corrupted labels -- the
-    # classic case is a spreadsheet rewriting MARCH7 or SEPT9 as a date serial.
-    # Treating the whole axis as unresolvable because of them means the other
-    # thousand genes go unverified and the corrupted ones are never named. Keep
-    # the dominant namespace so each outlier is reported on its own merits.
-    symbol_like = sum(
-        1 for value in identifiers if _SYMBOL_LIKE.fullmatch(value)
-    )
-    if (
-        len(identifiers) >= _DOMINANT_NAMESPACE_MIN_IDENTIFIERS
-        and symbol_like / len(identifiers) >= _DOMINANT_NAMESPACE_RATIO
-    ):
-        return "symbol_like"
-    return "opaque"
-
-
-def _namespace_union(*namespaces: str) -> str:
-    values = {value for value in namespaces if value and value != "unknown"}
-    if not values:
-        return "unknown"
-    return next(iter(values)) if len(values) == 1 else "mixed"
-
-
 def _drop_common_header(frame: pd.DataFrame) -> tuple[pd.DataFrame, bool]:
     if frame.empty:
         return frame, False
@@ -209,6 +156,17 @@ def _drop_common_header(frame: pd.DataFrame) -> tuple[pd.DataFrame, bool]:
 
 
 def _read_checked_table(label: str, path: str) -> TableCheck:
+    check = _read_checked_table_impl(label, path)
+    frame = check.frame
+    report("file.read", {
+        "label": label, "path": shown_path(path),
+        **({"rows": int(frame.shape[0]), "columns": int(frame.shape[1])} if frame is not None else {}),
+        **({"error": str(check.errors[0])[:300]} if check.errors else {}),
+    })
+    return check
+
+
+def _read_checked_table_impl(label: str, path: str) -> TableCheck:
     check = TableCheck(label=label, path=path)
     if not path:
         check.errors.append(f"{label} path is empty.")
