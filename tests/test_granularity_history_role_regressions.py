@@ -27,7 +27,7 @@ from netzoo_agent_core.contracts.outcomes import (  # noqa: E402
     RequestedOutcome,
     SemanticInterpretation,
 )
-from netzoo_agent_core.interpretation.request_integrity import granularity_mentions, input_mentions  # noqa: E402
+from netzoo_agent_core.interpretation.request_integrity import input_mentions  # noqa: E402
 
 
 def _evidence(dimension, value, span=None):
@@ -73,48 +73,6 @@ COHORT_ZH = "我只要整群病患共用的一張 miRNA 對基因調控網路，
 
 
 # --- granularity witnesses: stated means stated ---------------------------
-
-@pytest.mark.parametrize("prompt,expected", [
-    (COHORT_EN, ["aggregate"]),
-    (COHORT_ZH, ["aggregate"]),
-    ("我想知道每位病患各自的微小核糖核酸對基因的調控關係，請推薦能為每位病患建立一張調控網路的方法，先不用執行。",
-     ["sample_specific"]),
-    ("Which registered method estimates a separate microRNA-to-gene regulatory network for each person?",
-     ["sample_specific"]),
-    ("The wiring between transcription factors and their target genes differs from one patient to the next.",
-     ["sample_specific"]),
-    ("Which workflow infers a miRNA-to-gene regulatory network? I have not decided between one cohort network and separate per-patient networks, so please ask me.",
-     ["aggregate", "sample_specific"]),
-    # Matched pair, one phrase apart.
-    ("我要每位病患各自的 miRNA 對基因調控網路。", ["sample_specific"]),
-    ("我要整群病患共用的一張 miRNA 對基因調控網路。", ["aggregate"]),
-    # None of these states a network granularity.
-    ("不需要每位病患各自的網路。", []),
-    ("不同病患的整體突變負荷量差異很大。", []),
-    ("Gene expression differs from one patient to the next.", []),
-    ("LIONESS 在數學上是怎麼定義「單一樣本網路」的？", []),
-    ("另一個是能反映每個樣本狀態的 (TF x n) 轉錄因子活性矩陣。", []),
-    # Log 292: the individual/person forms of "-specific networks" (Log 291's
-    # missed positive), still bound to a network noun.
-    ("We need individual-specific networks connecting metabolite and gene-expression features "
-     "for every subject in our cohort.", ["sample_specific"]),
-    ("I want person-specific partial-correlation networks linking both layers.", ["sample_specific"]),
-    ("I want one cohort network showing how individual genes link across both layers.", ["aggregate"]),
-    ("The model has individual-specific random effects.", []),
-    ("For the same individuals I have gene expression and methylation tables.", []),
-    # Log 298: the communities of each unit's network, still bound to that
-    # noun; a partition of one network states no scale. Log 300: modules too,
-    # now that a stated module result is a community assignment.
-    ("Which tool finds gene communities for each patient? Advice only.", ["sample_specific"]),
-    ("I want patient-specific gene communities.", ["sample_specific"]),
-    ("Which tool gives per-patient gene communities?", ["sample_specific"]),
-    ("Which workflow finds gene modules within each patient? Advice only.", ["sample_specific"]),
-    ("I need per-patient gene modules.", ["sample_specific"]),
-    ("I have a regulator-gene bipartite network and want to find its communities.", []),
-    ("Which tool finds gene communities in my cohort's regulatory network?", []),
-])
-def test_granularity_witness_reports_only_stated_network_granularity(prompt, expected):
-    assert sorted({m.granularity for m in granularity_mentions(prompt)}) == expected
 
 
 def _chinese_first_pass(granularity_evidence):
@@ -162,15 +120,6 @@ def _chinese_first_pass(granularity_evidence):
 ])
 def test_input_scope_separates_history_from_current(prompt, expected):
     assert {(m.artifact, m.status) for m in input_mentions(prompt)} == expected
-
-
-def test_history_granularity_does_not_leak_into_the_current_goal():
-    for task in (
-        "Previously I built a per-patient network; this time I want one miRNA-to-gene "
-        "regulatory network shared across the whole cohort.",
-        "之前做過每位病患各自的調控網路，這次只要整群病患共用的一張 miRNA 對基因調控網路。",
-    ):
-        assert [m.granularity for m in granularity_mentions(task)] == ["aggregate"]
 
 
 # --- role / entity consistency --------------------------------------------

@@ -4,16 +4,16 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from workflow_registry import ActionName, IntentType, PreferenceKey, RecommendedAction
 
 ChainAction = RecommendedAction | Literal["build_priors", "normalize_expression", "reduce_dimensions"]
 """A step of a multi-step request: a workflow, or a preparation step planned by the lean call (2026-11-28)."""
 
 from .authorization import OperationAuthorization
-from .capability_check import RunVerdict
+from .run_verdict import RunVerdict
 from .core_decision import CoreDecision
-from .normalization import NormalizationChoice
+from .normalization import NormalizationChoice, log_transform_value
 from .outcomes import (
     RUNNABLE_CAPABILITY_COUNT,
     AddressedConcern,
@@ -175,6 +175,10 @@ class TaskDecision(BaseModel):
     # are aggregated. Omitted from dumps while unset, so existing decisions dump unchanged.
     groups_file: str | None = Field(default=None, exclude_if=lambda value: value is None)
     gene_lengths_file: str | None = Field(default=None, exclude_if=lambda value: value is None)  # FPKM's gene lengths
+    # ComBat-seq before the normalization (2026-12-06): the sample-to-batch file, and whether the request asks for batch
+    # correction (so a missing batch file is asked for). Omitted while unset.
+    batch_file: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    batch_correction: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     snail_aggregation: Literal["median", "mean", "auto"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
@@ -194,6 +198,27 @@ class TaskDecision(BaseModel):
     normalization_method: Literal["snail", "rle", "tmm", "quantile", "fpkm"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
+    # 2026-12-06 (user): log2(x+1) (log2p1, what a plain "log(x+1)" means) or the natural log(x+1) (log1p) of the
+    # normalized values, after any of the five methods. Omitted while unset (no log transform).
+    log_transform: Literal["log1p", "log2p1"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Why it is set: the request asked for it, or its next step takes it on its own (PCA/t-SNE/UMAP, PANDA).
+    # Code-owned; omitted while unset.
+    # "declined": the request said no log (or a base not offered); the record keeps it, so a later PANDA plan on the
+    # matrix does not suggest the log again.
+    log_choice: Literal["asked", "auto", "declined"] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("log_transform", mode="before")
+    @classmethod
+    def _log_transform_words(cls, value):
+        """A setting read as words ("log(x+1)", "log2(x+1)", "yes", "none") as the field takes it."""
+        if value is True:
+            return "log2p1"
+        if value in (False, None, ""):
+            return None
+        if not isinstance(value, str):
+            return value
+        return log_transform_value(value)
+
     # How that method was chosen (named, read from the request's stated needs, or the default); with several
     # candidates the method stays unset and is asked. Code-owned; omitted while unset.
     normalization_choice: NormalizationChoice | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -207,6 +232,11 @@ class TaskDecision(BaseModel):
     n_components: int | None = Field(default=None, ge=1, le=50, exclude_if=lambda value: value is None)
     perplexity: float | None = Field(default=None, gt=0, exclude_if=lambda value: value is None)
     n_neighbors: int | None = Field(default=None, ge=2, exclude_if=lambda value: value is None)
+    # Colour the points by metadata columns (2026-12-06): the table, the columns ("stage,age") and their type ("auto",
+    # "discrete", "continuous" or "stage=discrete,age=continuous"). Omitted while unset.
+    metadata_file: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    color_by: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    color_type: str | None = Field(default=None, exclude_if=lambda value: value is None)
     motif_file: str | None = None
     ppi_file: str | None = None
     mirna_file: str | None = None
@@ -309,6 +339,5 @@ class TaskDecision(BaseModel):
     library_id: str | None = None
     docs_query: str | None = None
     web_query: str | None = None
-    preference_updates: list[PreferenceProposal] = Field(default_factory=list)
 
 __all__ = ['IntentDecision', 'PreferenceProposal', 'RouterDecision', 'TaskDecision']

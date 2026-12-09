@@ -19,7 +19,9 @@ import {
   listDirectory,
   outputProvenance,
   previewFile,
+  isImagePath,
 } from "../../transport/files";
+import { OutputImage } from "./OutputImage";
 import { TagChips } from "../sessions/TagEditor";
 import { OpenExternally } from "./OpenExternally";
 import { OutputsBySession } from "./OutputsBySession";
@@ -57,7 +59,10 @@ function isMarkdown(path: string): boolean {
   return /\.md$/i.test(path);
 }
 
-function PreviewBody({ preview, readable, onOpenFile }: { preview: Preview; readable: boolean; onOpenFile?: (path: string) => void }) {
+function PreviewBody({ config, preview, readable, onOpenFile }: { config: DaemonConfig; preview: Preview; readable: boolean; onOpenFile?: (path: string) => void }) {
+  if (preview.kind === "binary" && isImagePath(preview.path)) {
+    return <div className="fv__image"><OutputImage config={config} path={preview.path} /></div>;
+  }
   switch (preview.kind) {
     case "table":
       return <TablePreview preview={preview} />;
@@ -281,7 +286,7 @@ export function FilesPane({ config, initialPath, onOpenSession, refreshToken }: 
             <div className="fv__path" title={preview.host_path}>{preview.host_path}</div>
             <Provenance config={config} path={preview.path} onOpenSession={onOpenSession} />
             {preview.path.startsWith("outputs/") ? <OutputTagEditor key={preview.path} config={config} path={preview.path} /> : null}
-            <PreviewBody preview={preview} readable={readable} onOpenFile={(path) => void open(path)} />
+            <PreviewBody config={config} preview={preview} readable={readable} onOpenFile={(path) => void open(path)} />
           </div>
         ) : mode === "sessions" ? (
           <OutputsBySession

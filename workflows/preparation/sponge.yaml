@@ -1,0 +1,24 @@
+# A preparation step (architecture repair phase 8, 2026-12-01): it makes the inputs a network workflow reads, so it
+# is not in the run-workflow allow-list the policy loader holds to RUN_ACTIONS. The registry fields below are checked
+# against workflow_registry.ACTION_DEFINITIONS by `scripts/workflow_specs.py --check` (and `make check`); the prose
+# is the contract in words. Not sent to the decider (it reads docs/SPONGE_INTEGRATION.md).
+policy_version: 2
+kind: preparation
+workflow: SPONGE-PRIORS
+action: build_priors
+description: Build a human TF motif prior and a TF PPI prior with SPONGE (JASPAR motifs in Ensembl promoters, STRING interactions).
+required_inputs: [output_dir]
+optional_inputs: [sponge_tf_names, jaspar_release, genome_assembly, promoter_upstream, promoter_downstream, motif_score_threshold, ppi_score_threshold, n_cores]
+defaults: {sponge_tf_names: [], jaspar_release: "", genome_assembly: hg38, promoter_upstream: 750, promoter_downstream: 250, motif_score_threshold: 400, ppi_score_threshold: 400, n_cores: 1}
+produces: [motif_prior.tsv, ppi_prior.tsv, manifest.json]
+conventions:
+  - Human priors only (hg38, hg19 or T2T-CHM13).
+  - Needs internet access to JASPAR, Ensembl, NCBI, UniProt and STRING at run time.
+  - An unstated JASPAR release is JASPAR2026 (pinned), never the newest.
+  - Without a TF list every vertebrate JASPAR CORE motif is used, one genome-wide track each, which takes hours.
+  - Both priors are three tab-separated columns (TF, target or partner, weight); the weights are finite.
+input_checks:
+  - text: "Human priors only (hg38, hg19 or T2T-CHM13)."
+    scope: request
+  - text: "the promoter window is empty (0 bp upstream and 0 bp downstream)"
+    scope: request

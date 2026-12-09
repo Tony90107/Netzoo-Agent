@@ -40,7 +40,7 @@ instead of "no registered workflow or tool provides it" (`interpretation/ruled_o
 | Setting | Default | Read from |
 | --- | --- | --- |
 | `sponge_tf_names` | every vertebrate JASPAR CORE motif | "for the TFs SOX2, MYC and FOXF2", `tf_names=SOX2,MYC` |
-| `jaspar_release` | the newest (JASPAR2026) | "JASPAR 2024" |
+| `jaspar_release` | JASPAR2026 (pinned; never "the newest") | "JASPAR 2024" |
 | `genome_assembly` | hg38 | hg38/GRCh38, hg19/GRCh37, T2T/CHM13/hs1 |
 | `promoter_upstream`, `promoter_downstream` | 750, 250 bp | "-1000/+500 bp", "+/-1 kb", "1000 bp upstream" |
 | `motif_score_threshold`, `ppi_score_threshold` | 400, 400 | SPONGE's 0-1000 scales |

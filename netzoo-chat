@@ -27,4 +27,13 @@ ensure_observer_env() {
 
 ensure_observer_env
 
-docker compose run --rm -it netzoo python scripts/netzoo_agent.py "$@"
+# Docker's own "Container ... Creating/Created" lines say nothing about the agent's work, so they are
+# left out when the image is already here. A first run still shows the pull or build, which can take
+# minutes and would otherwise look like a hang.
+progress=()
+image="$(docker compose config --images netzoo 2>/dev/null | head -n 1)"
+if [[ -n "${image}" ]] && docker image inspect "${image}" >/dev/null 2>&1; then
+  progress=(--progress quiet)
+fi
+
+docker compose ${progress[@]+"${progress[@]}"} run --rm -it netzoo python scripts/netzoo_agent.py "$@"

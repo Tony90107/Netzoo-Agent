@@ -40,13 +40,7 @@ def render_plan(plan: WorkflowPlan) -> str:
     if plan.policy_notes:
         lines.append(f"Project policy ({(plan.policy_hash or 'unknown')[:12]}):")
         lines.extend(f"- {note}" for note in plan.policy_notes)
-    if plan.preference_proposals:
-        lines.append("Preference changes awaiting confirmation:")
-        lines.extend(
-            f"- {proposal.key} = {proposal.value} ({proposal.reason})"
-            for proposal in plan.preference_proposals
-        )
-    if plan.status == "needs_confirmation" and not plan.preference_proposals:
+    if plan.status == "needs_confirmation":
         lines.append("Input confirmation required before execution.")
     if plan.question:
         lines.append("User input required: " + plan.question)

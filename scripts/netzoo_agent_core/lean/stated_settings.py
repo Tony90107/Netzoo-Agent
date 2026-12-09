@@ -110,15 +110,35 @@ def read(task: str, steps: list[str]) -> list[dict]:
     return found
 
 
+def misfiled_boolean(item: dict) -> bool:
+    """A model item for a boolean control whose value and quote say neither yes nor no nor name the control.
+
+    Live 2026-12-06: "a KEGG GMT" and "weighted" came back as PORCUPINE.scale_data and were shown as settings "from
+    your request". Words that name the control ("do not scale") or a yes/no word still count (`control_boolean_value`;
+    `setting_unresolved` asks about those it cannot settle).
+    """
+    from ..workflow_conditions import conditions_for, control_boolean_value
+
+    workflow, _, control = str(item.get("setting", "")).partition(".")
+    limits = conditions_for(workflow) if control else None
+    limit = limits.settings.get(control) if limits else None
+    if limit is None or limit.control_type != "boolean":
+        return False
+    value, quote = str(item.get("value", "")), str(item.get("quote", ""))
+    return control_boolean_value(limit, value, quote) is None and control_boolean_value(limit, quote, quote) is None
+
+
 def merged(model_items: list[dict] | None, read_items: list[dict]) -> list[dict]:
     """The model's settings with code's reading of the same words: code's value wins for a setting both read, and a
-    model item whose value is a file path (a path read as PORCUPINE.scale_data, live 2026-11-27) is dropped."""
+    model item whose value is a file path (a path read as PORCUPINE.scale_data, live 2026-11-27) or that is a
+    misfiled boolean (`misfiled_boolean`, 2026-12-06) is dropped."""
     from ..method_names import UNREGISTERED
 
     ours = {item["setting"] for item in read_items}
     kept = [item for item in model_items or []
             if item.get("setting") not in ours
-            and not (item.get("setting") != UNREGISTERED and _PATH.search(str(item.get("value", ""))))]
+            and not (item.get("setting") != UNREGISTERED and _PATH.search(str(item.get("value", ""))))
+            and not misfiled_boolean(item)]
     return kept + read_items
 
 

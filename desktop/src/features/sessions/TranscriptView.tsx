@@ -14,6 +14,7 @@ import { Markdown } from "../conversation/Markdown";
 import { ReplyCardView } from "../conversation/ReplyCardView";
 import { DaemonConfig } from "../../transport/daemon";
 import { Transcript, readTranscript } from "../../transport/files";
+import { FigureStrip } from "../files/OutputImage";
 import { HistoricalActivity } from "./HistoricalActivity";
 import { NotesEditor, SessionName } from "./SessionDetails";
 import { TagEditor } from "./TagEditor";
@@ -101,8 +102,20 @@ export function TranscriptView({
         </button>
       </header>
 
-      {transcript ? <SessionFacts config={config} transcript={transcript} onOpenOutput={onOpenOutput} onChanged={onChanged} /> : null}
-      <nav className="workspace__tabs" role="group" aria-label="Saved session views">
+      {transcript ? (
+        <details className="sd__disclosure">
+          <summary>
+            <span>Session details</span>
+            <span className="sd__muted">
+              {[transcript.name, Object.values(transcript.models ?? {})[0]?.split("/").pop(),
+                `${(transcript.outputs ?? []).length} output${(transcript.outputs ?? []).length === 1 ? "" : "s"}`,
+                transcript.notes ? "notes" : ""].filter(Boolean).join(" · ")}
+            </span>
+          </summary>
+          <SessionFacts config={config} transcript={transcript} onOpenOutput={onOpenOutput} onChanged={onChanged} />
+        </details>
+      ) : null}
+      <nav className="segmented transcript__tabs" role="group" aria-label="Saved session views">
         <button type="button" aria-pressed={tab === "conversation"} onClick={() => setTab("conversation")}>Conversation</button>
         <button type="button" aria-pressed={tab === "activity"} onClick={() => setTab("activity")}>Activity</button>
       </nav>
@@ -120,6 +133,7 @@ export function TranscriptView({
         {transcript?.messages.length === 0 ? (
           <div className="thread__empty">This session has no saved messages.</div>
         ) : null}
+        {transcript ? <FigureStrip config={config} paths={transcript.outputs ?? []} onOpen={onOpenOutput} label="Figures this session wrote" /> : null}
         {transcript?.messages.map((message, index) => (
           <div
             key={index}

@@ -9,7 +9,6 @@ from ..evaluation import (
     render_needs_input_response,
     render_plan_rejection_response,
     render_input_confirmation_response,
-    render_preference_confirmation_response,
 )
 from ..interpretation.core_views import core_view
 from .context import _GraphContext, record_core_view
@@ -53,9 +52,7 @@ def _respond(state: AgentState) -> dict:
     if plan.status == "needs_input":
         return _reply(render_needs_input_response(plan), "needs_input")
     if plan.status == "needs_confirmation":
-        if not plan.preference_proposals:
-            return _reply(render_input_confirmation_response(plan), "input_confirmation")
-        return _reply(render_preference_confirmation_response(plan), "preference_confirmation")
+        return _reply(render_input_confirmation_response(plan), "input_confirmation")
     if plan_evaluation and plan_evaluation.status == "rejected":
         _trace("done", "The Plan Evaluator blocked execution")
         return _reply(render_plan_rejection_response(plan_evaluation), "plan_rejected")

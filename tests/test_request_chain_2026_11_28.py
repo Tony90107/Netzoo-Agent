@@ -71,6 +71,22 @@ def test_code_reading_replaces_the_models_and_a_path_read_as_a_setting_is_droppe
         {"setting": "PORCUPINE.n_cores", "value": "8", "quote": "n_cores=8"}]
 
 
+def test_a_misfiled_boolean_setting_is_dropped():
+    """Live 2026-12-06: "a KEGG GMT" and "weighted" were read as PORCUPINE.scale_data and shown "from your request"."""
+    from netzoo_agent_core.lean import apply_rules
+
+    misfiled = [{"setting": "PORCUPINE.scale_data", "value": "KEGG GMT", "quote": "a KEGG GMT"},
+                {"setting": "PORCUPINE.scale_data", "value": "weighted", "quote": "weighted"}]
+    stated = [{"setting": "PORCUPINE.scale_data", "value": "false", "quote": "do not scale the edges"},
+              {"setting": "PORCUPINE.scale_data", "value": "no scaling", "quote": "no scaling"}]
+    assert merged(misfiled + stated, []) == stated
+    task = "I have weighted LIONESS networks for 30 patients and a KEGG GMT; which pathways are heterogeneous?"
+    raw = {"steps": ["PORCUPINE"], "decision": "DO", "unsure_quote": "", "question": "", "decline_quote": "",
+           "settings": misfiled, "sample_count": 30, "sample_count_quote": "30 patients", "reply": "ok"}
+    notes = " ".join(apply_rules(task, raw).notes)
+    assert "scale_data = True (default)" in notes and "KEGG GMT (from your request)" not in notes
+
+
 def _lean_run(task, raw):
     from langchain_core.messages import HumanMessage
     from test_lean_graph import FakeClient, Recorder

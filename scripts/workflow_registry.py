@@ -84,7 +84,6 @@ PreferenceKey = Literal[
     "default_output_dir",
     "allow_demo_autofill",
     "reuse_last_inputs",
-    "preferred_workflow",
 ]
 
 Operation = Literal[
@@ -1522,13 +1521,15 @@ ACTION_DEFINITIONS: dict[ActionName, ActionDefinition] = {
         "normalize_expression",
         "NORMALIZE-EXPRESSION",
         required_inputs=("expression_file", "output_file"),
-        optional_inputs=("groups_file", "snail_aggregation", "normalization_method", "gene_lengths_file"),
+        optional_inputs=("groups_file", "snail_aggregation", "normalization_method", "gene_lengths_file",
+                         "log_transform", "log_choice", "batch_file"),
         executor_fields=(
             "expression_file", "output_file", "groups_file", "snail_aggregation", "normalization_method",
-            "gene_lengths_file",
+            "gene_lengths_file", "log_transform", "log_choice", "batch_file",
         ),
         executor_defaults={
             "groups_file": "", "snail_aggregation": "median", "normalization_method": "snail", "gene_lengths_file": "",
+            "log_transform": "", "log_choice": "", "batch_file": "",
         },
         local=True,
     ),
@@ -1539,11 +1540,13 @@ ACTION_DEFINITIONS: dict[ActionName, ActionDefinition] = {
         "DIMENSION-REDUCTION",
         required_inputs=("table_file", "output_file"),
         optional_inputs=("groups_file", "reduction_method", "observations", "n_components", "perplexity",
-                         "n_neighbors", "seed", "scale_data"),
+                         "n_neighbors", "seed", "scale_data", "metadata_file", "color_by", "color_type"),
         executor_fields=("table_file", "output_file", "groups_file", "reduction_method", "observations",
-                         "n_components", "perplexity", "n_neighbors", "seed", "scale_data"),
+                         "n_components", "perplexity", "n_neighbors", "seed", "scale_data", "metadata_file",
+                         "color_by", "color_type"),
         executor_defaults={"groups_file": "", "reduction_method": "pca", "observations": "auto", "n_components": 2,
-                           "perplexity": 0, "n_neighbors": 0, "seed": 0, "scale_data": False},
+                           "perplexity": 0, "n_neighbors": 0, "seed": 0, "scale_data": False, "metadata_file": "",
+                           "color_by": "", "color_type": "auto"},
         local=True,
     ),
     # SPONGE (kuijjerlab/sponge, 2026-11-08): a human TF motif prior and a TF PPI prior from JASPAR, Ensembl promoters and
@@ -2372,7 +2375,8 @@ ACTION_DEFINITIONS: dict[ActionName, ActionDefinition] = {
                 "table (LIONESS-PANDA/PUMA text output) and a GMT whose genes match the network targets. "
                 "Per pathway it runs a PCA on the edges to the pathway's genes and tests PC1 variance "
                 "against size-matched random gene sets. Aggregate or co-expression networks and "
-                "expression matrices are not valid inputs."
+                "expression matrices are not valid inputs, and neither are per-node summaries "
+                "(indegree, outdegree, targeting scores) or edges without weights."
             ),
         ),
     ),

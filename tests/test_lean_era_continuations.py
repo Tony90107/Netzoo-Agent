@@ -174,3 +174,26 @@ def test_a_complete_bundle_picked_in_the_wizard_reaches_the_graph_as_an_input_ch
     assert choice["inputs"] == {field: str(second / f"{field}.tsv") for field in ("expression_file", "motif_file",
                                                                                    "ppi_file")}
     assert _classified(invocation).action == "run_panda"
+
+
+def test_a_partial_plan_waiting_on_inputs_names_the_part_not_done():
+    """Live 2026-12-06 (MCP, C3): R20 planned PORCUPINE and dropped "compute each TF's outdegree", but the turn waited
+    on inputs, so only the question was shown and the dropped part was never named."""
+    from netzoo_agent_core.contracts.core_decision import DeclinedPart
+
+    line = "\"compute each TF's outdegree per sample\" -- I couldn't match this to a result."
+    core = CoreDecision(kind="DO", partial=True, basis="lean", workflows=["PORCUPINE"],
+                        declined=[DeclinedPart(quote="compute each TF's outdegree per sample", line=line)])
+    decision = TaskDecision(action="run_porcupine", in_scope=True, should_execute=True, confidence=1.0, reason="r",
+                            core=core)
+    plan = WorkflowPlan(workflow="PORCUPINE", objective="o", decision=decision.model_dump(), status="needs_input",
+                        missing_inputs=["network_file"], question="Which network file?")
+    result = {"messages": [HumanMessage(content="o"), AIMessage(content="Which network file?")],
+              "plan": plan.model_dump(), "decision": decision.model_dump(), "reply_kind": "needs_input",
+              "tool_results": [], "evaluation": None, "token_usage": LLMUsage().model_dump()}
+    _, machine = _machine([result])
+    machine.submit("o")
+    assert isinstance(machine.next_action(), Turn)
+    notices = [event.text for event in machine.run_turn() if event.kind == "notice"]
+    assert any(text.startswith("This plan covers part of your request. Not done:\n- ") and line in text
+               for text in notices)

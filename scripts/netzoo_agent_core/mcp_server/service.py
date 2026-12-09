@@ -444,6 +444,22 @@ class NetzooService:
                 return self._deliver(session, self._snapshot(session))
             return self._deliver(session, await self._pump(session, _CONTROL_SECONDS))
 
+    def busy(self) -> bool:
+        """Something would be lost if this process stopped now.
+
+        A session being opened, a tool call holding a session, or a worker
+        inside a turn whose result a later netzoo_wait would read.
+        """
+        if self._opening.locked():
+            return True
+        turn_running = getattr(self.backend, "turn_running", None)
+        for session in self._sessions.values():
+            if session.lock.locked():
+                return True
+            if turn_running is not None and turn_running(session.session_id):
+                return True
+        return False
+
     async def shutdown(self) -> None:
         for session in list(self._sessions.values()):
             self._forget(session)

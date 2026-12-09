@@ -135,6 +135,7 @@ def extract_explicit_request_parameters(task: str) -> dict[str, object]:
         ("precision", r"single|double"),
         ("snail_aggregation", r"median|mean|auto"),
         ("normalization_method", r"snail|rle|tmm|quantile|fpkm"),
+        ("log_transform", r"log1p|log2p1"),
         ("bonobo_output_format", r"\.?h5|\.?hdf|\.?txt|\.?csv"),
     ):
         match = re.search(

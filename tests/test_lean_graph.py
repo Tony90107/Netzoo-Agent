@@ -195,6 +195,31 @@ def test_a_do_reply_gets_its_plan_details():
     assert lean_view(TaskDecision.model_validate(result["decision"]).core, reply) is None
 
 
+def test_a_partial_do_reply_names_the_part_not_done_and_binds_no_word_as_a_file():
+    """Live 2026-12-06 (MCP, C3): R20 planned PORCUPINE, but the needs-input reply never said the outdegree part was
+    dropped, and "a Hallmark GMT to find heterogeneous pathways" bound pathway_file to "find"."""
+    from netzoo_agent_core.lean import _menu
+
+    keys = {text: key for key, text, _ in _menu("six")}
+    pathways = next(text for text in keys if text.startswith("Pathways whose TF-to-gene regulation varies"))
+    task = ("From my 40 LIONESS networks I want to compute each TF's outdegree per sample, and also run PORCUPINE "
+            "with a Hallmark GMT to find heterogeneous pathways.")
+    wanted = [{"quote": "I want to compute each TF's outdegree per sample", "role": "result",
+               "kind": keys["Each regulator's out-degree and each gene's in-degree."]},
+              {"quote": "also run PORCUPINE with a Hallmark GMT to find heterogeneous pathways", "role": "result",
+               "kind": keys[pathways]}]
+    result, _ = run(task, form(steps=["PORCUPINE"], decision="DECLINE",
+                               decline_quote="compute each TF's outdegree per sample", sample_count=40,
+                               sample_count_quote="40 LIONESS networks"), wanted=wanted)
+    decision = TaskDecision.model_validate(result["decision"])
+    assert decision.core.kind == "DO" and decision.core.partial and decision.action == "run_porcupine"
+    assert decision.pathway_file is None
+    shown = with_lean_notes(reply("Please provide the missing inputs.", "needs_input"),
+                            {"decision": result["decision"]}, reply)["messages"][0].content
+    assert shown.startswith("This plan covers part of your request. Not done:\n- \"I want to compute each TF's outdegree")
+    assert "Please provide the missing inputs." in shown
+
+
 @pytest.mark.parametrize("kind", ["DO", "ASK", "DECLINE", "EXPLAIN"])
 def test_every_lean_reply_kind_is_allowed_for_its_call(kind):
     from netzoo_agent_core.interpretation.core_views import ALLOWED, DECLINE_KIND

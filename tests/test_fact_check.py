@@ -14,7 +14,6 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 import pytest  # noqa: E402
 
 from netzoo_agent_core.contracts import TaskDecision  # noqa: E402
-from netzoo_agent_core.contracts.capability_check import CapabilityCheck, CheckedRequirement  # noqa: E402
 from netzoo_agent_core.policy import ProjectPolicyLoader  # noqa: E402
 
 TASK = ("Run BONOBO on lesions.tsv for my 9 biopsies. The matrix was mean-centered, but I can't tell whether the "
@@ -26,21 +25,6 @@ CONTRACT = "The agent requires the caller to declare log_transformed=true"
 @pytest.fixture(scope="module")
 def policy():
     return ProjectPolicyLoader(Path(__file__).parents[1]).load()
-
-
-def _decision(action="no_tool", stated=(), uncertain=(UNSURE,), **extra):
-    check = CapabilityCheck(requirements=[CheckedRequirement(
-        quote="Run BONOBO on lesions.tsv for my 9 biopsies", kind="result", status="available",
-        delivered_by=["bonobo.per_sample_networks"])], stated_quotes=list(stated), uncertain_quotes=list(uncertain))
-    return TaskDecision(action=action, in_scope=True, should_execute=action != "no_tool", confidence=0.9, reason="r",
-                        capability_check=check, matched_actions=["run_bonobo"], **extra)
-
-
-def _condor_waiting():
-    return CapabilityCheck(requirements=[CheckedRequirement(
-        quote="Run CONDOR on net.tsv", kind="result", status="needs_fact", depends_on="input_network",
-        unknown_quote="I can't recall", outcomes={"regulator_gene": ["condor.communities"], "gene_gene": []},
-        delivered_by=["condor.communities"])])
 
 
 def test_the_contract_quotes_input_checks_must_be_the_contracts_own_words(policy, tmp_path):

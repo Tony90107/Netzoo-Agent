@@ -620,8 +620,9 @@ preparation_steps:
         level: direct
         result: A gene-by-sample expression matrix normalized between samples with SNAIL (smooth quantile normalization within the sample groups given), with a record of the normalization.
         source: "[REG] normalization_request.METHOD_OPTION_LINES['snail']; [EXEC] normalize_expression writes the normalized matrix"
-    near_misses:
-      - id: snail.no_batch_correction
-        result_asked: An expression matrix with a named batch effect (sequencing centre, run, plate or site) removed.
-        why_not: SNAIL equalizes value distributions between samples within the groups given; normalize_expression takes no batch factor (its controls are the method, a groups file, the aggregation and gene lengths).
-        source: "[REG] normalize_expression controls; workflows/panda.yaml conventions (batch correction is an explicit step)"
+      # 2026-12-06: ComBat-seq before the method (was the near miss snail.no_batch_correction). Same text, so R6's
+      # menu key for it is unchanged and now names NORMALIZE-EXPRESSION.
+      - id: normalize.batch_corrected
+        level: direct
+        result: An expression matrix with a named batch effect (sequencing centre, run, plate or site) removed.
+        source: "[EXEC] normalize_expression batch_file: scripts/combat_seq.R (sva::ComBat_seq on the raw counts, groups file kept as the condition), then the normalization method"

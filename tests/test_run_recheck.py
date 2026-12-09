@@ -22,7 +22,7 @@ from netzoo_agent_core.cli.reply_resolution import ReplyResolutionResult  # noqa
 from netzoo_agent_core.contracts import (  # noqa: E402
     AIMessage, ContextualReplyResolution, HumanMessage, LLMUsage, TaskDecision, WorkflowPlan,
 )
-from netzoo_agent_core.contracts.capability_check import RunVerdict  # noqa: E402
+from netzoo_agent_core.contracts.run_verdict import RunVerdict  # noqa: E402
 from netzoo_agent_core.engine.machine import ConversationMachine, Turn  # noqa: E402
 from netzoo_agent_core.engine.recheck import _is_question, _wizard_answer, recheck_task  # noqa: E402
 
@@ -124,8 +124,6 @@ def _resolver(reply):
         kind="follow_up", reason="r", resolved_task=f"Previous NetZoo goal: {K09_GOAL}\nUser follow-up: {reply}"),
         LLMUsage(budget_tokens=1000))
     return resolver
-
-
 
 
 def test_a_recheck_continuation_is_not_approved_as_selected():

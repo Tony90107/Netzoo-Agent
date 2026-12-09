@@ -105,7 +105,15 @@ def test_a_bulk_matrix_is_never_a_single_cell_matrix_but_a_10x_folder_is(tmp_pat
     assert looks_single_cell(ROOT / "data" / "scorpion-toy" / "counts_10x")
     sparse = tmp_path / "cells.tsv"
     sparse.write_text("gene\tc1\tc2\tc3\tc4\nTP53\t0\t0\t3\t0\nMYC\t0\t5\t0\t0\n", encoding="utf-8")
+    # Phase 6 (2026-12-01): sparse values alone are not cells; the columns must be cells -- listed beside it (cell
+    # metadata) or barcode-like.
+    assert not looks_single_cell(sparse)
+    (tmp_path / "cells_meta.tsv").write_text("cell\tdonor\nc1\td1\nc2\td1\nc3\td2\nc4\td2\n", encoding="utf-8")
     assert looks_single_cell(sparse)
+    barcodes = tmp_path / "bc" / "cells.tsv"
+    barcodes.parent.mkdir()
+    barcodes.write_text("gene\tAAACCTGAGAAACCAT-1\tAAACCTGAGAAACCGC-1\nTP53\t0\t3\nMYC\t0\t0\n", encoding="utf-8")
+    assert looks_single_cell(barcodes)
     mutations = tmp_path / "mut.tsv"
     mutations.write_text("gene\ts1\ts2\ts3\nTP53\t0\t1\t0\nMYC\t0\t0\t1\n", encoding="utf-8")
     assert not looks_single_cell(mutations)

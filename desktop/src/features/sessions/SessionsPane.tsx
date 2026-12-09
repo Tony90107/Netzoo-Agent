@@ -6,11 +6,12 @@
  * agent paused mid-question can be resumed; the rest are history, and the
  * pane says which is which rather than offering a button that would fail.
  */
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 
 import { DaemonConfig } from "../../transport/daemon";
 import { SessionSummary, TagCount, listSessions, listTags, type SessionFilter } from "../../transport/files";
 import { TagChips, tagField } from "./TagEditor";
+import { Icon } from "../../components/Icon";
 
 import { useTimeZone } from "../timeline/timeZone";
 import { fullTime, relativeTime as when } from "../timeline/time";
@@ -54,6 +55,17 @@ function shortModel(models?: Record<string, string>): string {
  */
 export function sessionHeading(session: { name?: string; auto_title?: string; title?: string }): string {
   return session.name || session.auto_title || session.title || "";
+}
+
+/** Notes-style date buckets for the list, from the session's last update. */
+export function dateGroup(updatedAt: number, now = new Date()): string {
+  const day = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const days = Math.round((day(now) - day(new Date(updatedAt * 1000))) / 86_400_000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return "Previous 7 days";
+  if (days < 30) return "Previous 30 days";
+  return "Older";
 }
 
 export function SessionsPane({
@@ -124,33 +136,35 @@ export function SessionsPane({
 
   return (
     <section className="pane">
-      <header className="pane__header">
-        Sessions
+      <div className="sl__controls">
+        <label className="sl__search"><span className="sr-only">Search sessions</span><input type="search" maxLength={200} placeholder="Search" value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); }} /></label>
+        <div className="sl__filters">
+          <label><span className="sr-only">Latest saved state</span><select value={status} onChange={(event) => { setStatus(event.target.value as SessionFilter); setOffset(0); }}>
+            <option value="all">All states</option><option value="needs_input">Needs input</option><option value="needs_confirmation">Needs approval</option>
+            <option value="failed">Failed</option><option value="completed">Completed</option><option value="dry_run">Preview only</option>
+          </select></label>
+          {knownTags.length > 0 || tag ? (
+            <label><span className="sr-only">Tag</span><select value={tag} onChange={(event) => setTag(event.target.value)}>
+              <option value="">All tags</option>
+              {tag && !knownTags.some((item) => item.tag === tag) ? <option value={tag}>{tag}</option> : null}
+              <TagOptions tags={knownTags} />
+            </select></label>
+          ) : null}
+        </div>
+      </div>
+      <header className="sl__header">
+        <span>Sessions</span>
         {onCompare ? (
-          <button className="pane__action" type="button" aria-pressed={comparing}
+          <button className="icon-btn icon-btn--small" type="button" aria-pressed={comparing} aria-label={comparing ? "done" : "compare"}
             title="Pick two to four sessions to compare their workflows, inputs, models and outputs"
             onClick={() => { setComparing((value) => !value); setPicked([]); }}>
-            {comparing ? "done" : "compare"}
+            {comparing ? <span className="icon-btn__text">Done</span> : <Icon name="compare" size={14} />}
           </button>
         ) : null}
-        <button className="pane__action" type="button" disabled={loading} onClick={() => { setOffset(0); setRevision((value) => value + 1); }}>
-          refresh
+        <button className="icon-btn icon-btn--small" type="button" aria-label="refresh" title="Refresh the list" disabled={loading} onClick={() => { setOffset(0); setRevision((value) => value + 1); }}>
+          <Icon name="refresh" size={14} />
         </button>
       </header>
-      <div className="sl__controls">
-        <label>Search sessions<input type="search" maxLength={200} placeholder="Name, request, tag or notes" value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); }} /></label>
-        <label>Latest saved state<select value={status} onChange={(event) => { setStatus(event.target.value as SessionFilter); setOffset(0); }}>
-          <option value="all">All states</option><option value="needs_input">Needs input</option><option value="needs_confirmation">Needs approval</option>
-          <option value="failed">Failed</option><option value="completed">Completed</option><option value="dry_run">Preview only</option>
-        </select></label>
-        {knownTags.length > 0 || tag ? (
-          <label>Tag<select value={tag} onChange={(event) => setTag(event.target.value)}>
-            <option value="">All tags</option>
-            {tag && !knownTags.some((item) => item.tag === tag) ? <option value={tag}>{tag}</option> : null}
-            <TagOptions tags={knownTags} />
-          </select></label>
-        ) : null}
-      </div>
       {comparing ? (
         <div className="sl__compare">
           <span>{picked.length ? `${picked.length} selected` : "Pick sessions to compare"}</span>
@@ -166,9 +180,11 @@ export function SessionsPane({
           <div className="pane__empty">{query || status !== "all" ? "No matching sessions. Try another search or clear the filters." : "No earlier sessions."}</div>
         ) : (
           <ul className="sl">
-            {sessions.map((session) => (
+            {sessions.map((session, index) => (
+              <Fragment key={session.session_id}>
+              {index === 0 || dateGroup(sessions[index - 1].updated_at) !== dateGroup(session.updated_at)
+                ? <li className="sl__group" role="presentation">{dateGroup(session.updated_at)}</li> : null}
               <li
-                key={session.session_id}
                 className={`sl__item${
                   session.session_id === currentId ? " is-current" : ""
                 }${session.session_id === selectedId ? " is-selected" : ""}`}
@@ -180,7 +196,7 @@ export function SessionsPane({
                 <button
                   className="sl__open"
                   type="button"
-                  title="Read this session"
+                  title={session.total_tokens > 0 ? `Read this session · ${session.total_tokens.toLocaleString()} tokens` : "Read this session"}
                   aria-current={session.session_id === selectedId ? "page" : undefined}
                   onClick={() => (comparing ? togglePick(session.session_id) : onOpen(session.session_id))}
                 >
@@ -191,9 +207,6 @@ export function SessionsPane({
                   <span className="sl__meta">
                     {session.workflow && session.workflow !== "NO-TOOL" ? <span>{session.workflow}</span> : null}
                     <span title={fullTime(new Date(session.updated_at * 1000).toISOString(), zone)}>{when(session.updated_at)}</span>
-                    {session.total_tokens > 0 ? (
-                      <span>{session.total_tokens.toLocaleString()}t</span>
-                    ) : null}
                     {session.output_count ? <span title={(session.outputs ?? []).join("\n")}>{session.output_count} out</span> : null}
                     {shortModel(session.models) ? <span title={Object.entries(session.models ?? {}).map(([role, name]) => `${role}: ${name}`).join("\n")}>{shortModel(session.models)}</span> : null}
                     {session.notes_preview ? <span className="sl__notes" title={session.notes_preview}>notes</span> : null}
@@ -210,11 +223,12 @@ export function SessionsPane({
                     Resume
                   </button>
                 ) : (
-                  <span className="sl__status">
+                  <span className={`sl__status sl__status--${session.session_id === currentId ? "current" : session.status}`}>
                     {session.session_id === currentId ? "Current" : STATUS_LABELS[session.status] ?? session.status.replace(/_/g, " ")}
                   </span>
                 )}
               </li>
+              </Fragment>
             ))}
           </ul>
         )}

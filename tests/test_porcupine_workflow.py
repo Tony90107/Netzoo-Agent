@@ -94,7 +94,9 @@ def test_lioness_panda_export_is_read_as_edges_by_samples():
 
 
 def test_lioness_puma_export_keeps_the_prior_column_out_of_the_samples(tmp_path):
-    rows = [f"TF{t} G{g} 1 " + " ".join(str(v) for v in range(1, MIN_SAMPLES + 1)) for t in range(2) for g in range(3)]
+    # Each edge has its own weights (identical rows would be a per-regulator summary copied onto edges).
+    rows = [f"TF{t} G{g} 1 " + " ".join(str(v + t + 2 * g) for v in range(1, MIN_SAMPLES + 1))
+            for t in range(2) for g in range(3)]
     header = "regulator gene prior_weight " + " ".join(str(i) for i in range(1, MIN_SAMPLES + 1))
     network = read_sample_network(_network(tmp_path, header, rows))
     assert not network.errors
@@ -108,7 +110,7 @@ def test_lioness_puma_export_keeps_the_prior_column_out_of_the_samples(tmp_path)
     ("tf gene S1 S1", ["T G 1 2"], "sample IDs (column names) must be unique"),
     ("tf gene S1 S2", ["T G 1 2", "T G 3 4"], "one row per unique regulator->target edge"),
     ("tf gene S1 S2", ["T G 1 x"], "finite numeric values"),
-    ("tf gene", ["T G"], "header must start with a regulator column"),
+    ("tf gene", ["T G"], "no edge-weight column"),
 ])
 def test_malformed_network_tables_are_rejected(tmp_path, header, rows, message):
     network = read_sample_network(_network(tmp_path, header, rows))
@@ -351,3 +353,114 @@ def test_gmt_genes_outside_the_network_are_not_gene_checked(tmp_path):
     axes = dict((label, ids) for ids, label in porcupine_gene_axes(str(NETWORK), str(gmt)))
     assert "WITHDRAWN1" not in axes["PORCUPINE pathway genes"]
     assert set(axes["PORCUPINE pathway genes"]) <= set(axes["PORCUPINE network target genes"])
+
+
+# --- edge weights, not summaries or graph files (2026-12-06) -------------------------------------------------------
+
+
+def _samples(n: int = MIN_SAMPLES) -> str:
+    return " ".join(f"S{i}" for i in range(n))
+
+
+def _weights(t: int, g: int, n: int = MIN_SAMPLES) -> str:
+    return " ".join(str(round(0.1 * (t + 1) * (g + 1) + 0.37 * s - 0.05 * g * s, 4)) for s in range(n))
+
+
+@pytest.mark.parametrize("header, rows, message", [
+    # a networkx/igraph edge list: no weight column, or one weight column (one network)
+    ("source target", ["TF1 G1", "TF1 G2"], "no edge-weight column"),
+    ("source target weight", [f"TF{t} G{g} 0.{t}{g}" for t in range(2) for g in range(3)],
+     "single value column ('weight'), so it holds one network"),
+    # per-node tables: an indegree or outdegree matrix (one gene or regulator per row)
+    ("gene " + _samples(), [f"G{g} " + _weights(0, g) for g in range(4)], "one identifier per row ('gene'"),
+    ("tf " + _samples(), [f"TF{t} " + _weights(t, 0) for t in range(4)], "one identifier per row ('tf'"),
+    # summary statistics as columns
+    ("tf gene indegree outdegree " + _samples(6),
+     [f"TF{t} G{g} 1 2 " + _weights(t, g, 6) for t in range(2) for g in range(3)],
+     "indegree, outdegree are network summary statistics"),
+    ("tf gene betweenness closeness pagerank eigenvector_centrality degree in_degree out_degree strength",
+     [f"TF{t} G{g} " + _weights(t, g) for t in range(2) for g in range(3)], "network summary statistics"),
+    # 0/1 edge presence
+    ("tf gene " + _samples(), [f"TF{t} G{g} " + " ".join(str((t + g + s) % 2) for s in range(MIN_SAMPLES))
+                               for t in range(2) for g in range(3)], "holds only 0 and 1"),
+    # a regulator's outdegree, or a target's indegree, copied onto its edges
+    ("tf gene " + _samples(), [f"TF{t} G{g} " + _weights(t, 0) for t in range(3) for g in range(4)],
+     "every edge of a regulator the same value"),
+    ("tf gene " + _samples(), [f"TF{t} G{g} " + _weights(0, g) for t in range(3) for g in range(4)],
+     "every edge of a target gene the same value"),
+    # headerless: an aggregate network, or a LIONESS table without its header
+    ("TF1 G1 0.5", ["TF1 G2 0.7"], "it is one network"),
+    ("TF1 G1 0.5 0.6 0.7 0.8", ["TF1 G2 0.7 0.1 0.2 0.3"], "add a header row"),
+])
+def test_values_that_are_not_edge_weights_are_refused_with_their_reason(tmp_path, header, rows, message):
+    network = read_sample_network(_network(tmp_path, header, rows))
+    assert any(message in error for error in network.errors), network.errors
+
+
+def test_real_edge_weights_pass_the_summary_checks(tmp_path):
+    rows = [f"TF{t} G{g} " + _weights(t, g) for t in range(3) for g in range(4)]
+    assert not read_sample_network(_network(tmp_path, "tf gene " + _samples(), rows)).errors
+    # one regulator with copied values among regulators with real weights is not a copied summary
+    rows[:4] = [f"TF0 G{g} " + _weights(0, 0) for g in range(4)]
+    assert not read_sample_network(_network(tmp_path, "tf gene " + _samples(), rows)).errors
+
+
+def test_copied_summary_is_found_in_the_scan_too(tmp_path, monkeypatch):
+    import porcupine_io
+
+    rows = [f"TF{t} G{g} " + _weights(t, 0) for t in range(3) for g in range(4)]
+    monkeypatch.setattr(porcupine_io, "SCAN_CHUNK_ROWS", 9)  # the first chunk holds two regulators' edges
+    errors = porcupine_io.scan_sample_network(_network(tmp_path, "tf gene " + _samples(), rows)).errors
+    assert any("every edge of a regulator" in error for error in errors), errors
+
+
+def test_networkx_graph_files_are_named_with_what_their_edges_carry(tmp_path):
+    nx = pytest.importorskip("networkx")
+    edges = [(f"TF{t}", f"G{g}") for t in range(2) for g in range(3)]
+
+    plain = nx.DiGraph(edges)
+    nx.write_graphml(plain, tmp_path / "plain.graphml")
+    weighted = nx.DiGraph()
+    weighted.add_weighted_edges_from((a, b, 0.5) for a, b in edges)
+    nx.write_gml(weighted, tmp_path / "weighted.gml")
+    per_sample = nx.DiGraph()
+    for index, (a, b) in enumerate(edges):
+        per_sample.add_edge(a, b, **{f"S{s}": float(index + s) for s in range(MIN_SAMPLES)})
+    nx.write_graphml(per_sample, tmp_path / "samples.xml")  # named by its first line, not its suffix
+    stats = nx.DiGraph()
+    stats.add_edges_from(edges, betweenness=0.2)
+    nx.write_gexf(stats, tmp_path / "stats.gexf")
+
+    def errors(name):
+        return " ".join(read_sample_network(tmp_path / name).errors)
+
+    assert "GraphML graph file" in errors("plain.graphml") and "carry no numeric attribute" in errors("plain.graphml")
+    assert "carry one weight ('weight'), so it is one network" in errors("weighted.gml")
+    assert "carry 8 numeric attributes (S0, S1, S2, S3, ...)" in errors("samples.xml")
+    assert "betweenness, which are network summary statistics" in errors("stats.gexf")
+
+
+def test_a_labelled_table_with_a_graph_suffix_still_reads(tmp_path):
+    rows = [f"TF{t} G{g} " + _weights(t, g) for t in range(3) for g in range(4)]
+    assert not read_sample_network(_network(tmp_path, "tf gene " + _samples(), rows, name="lioness.net")).errors
+    edge_list = _network(tmp_path, "TF1 G1 0.5", ["TF1 G2 0.7"], name="net.edgelist")
+    assert "edge list graph file" in read_sample_network(edge_list).errors[0]
+    assert "holds one network" in read_sample_network(edge_list).errors[0]
+
+
+def test_pickled_graphs_are_never_opened(tmp_path, monkeypatch):
+    import pickle
+
+    path = tmp_path / "net.gpickle"
+    path.write_bytes(pickle.dumps({"edges": [("TF1", "G1")]}))
+    monkeypatch.setattr(pickle, "load", lambda *a, **k: pytest.fail("a pickle was loaded"))
+    monkeypatch.setattr(pickle, "loads", lambda *a, **k: pytest.fail("a pickle was loaded"))
+    message = read_sample_network(path).errors[0]
+    assert "pickled graph file" in message and "not opened" in message
+
+
+def test_inspection_reports_a_summary_table_without_a_sample_count_reason(tmp_path):
+    path = _network(tmp_path, "source target weight", [f"TF{t} G{g} 0.{t}{g}" for t in range(2) for g in range(3)])
+    report, ok = inspect_porcupine_inputs_impl(str(path), str(GMT))
+    assert not ok and "holds one network" in report
+    assert "stable PCA" not in report  # the reason is the single network, not a small sample count

@@ -231,17 +231,6 @@ describe("while a turn is running", () => {
   });
 });
 
-describe("confirmation prompts", () => {
-  it("sends the y/n the state machine reads", () => {
-    const { onAnswer } = harness(
-      view({ prompt_kind: "preference_confirmation", plan: PLAN }),
-    );
-
-    fireEvent.click(screen.getByText("Save"));
-    expect(onAnswer).toHaveBeenCalledWith("y");
-  });
-});
-
 describe("preflight correction", () => {
   it("is a different form from the per-field wizard, and accepts field=path", () => {
     const { onAnswer } = harness(

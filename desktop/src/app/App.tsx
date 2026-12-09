@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Conversation } from "../features/conversation/Conversation";
+import { Markdown } from "../features/conversation/Markdown";
+import { CommandPalette, PaletteCommand } from "../features/palette/CommandPalette";
 import { FilesPane } from "../features/files/FilesPane";
 import { EnvironmentPane } from "../features/help/EnvironmentPane";
 import { NetZooPyGuide } from "../features/help/NetZooPyGuide";
@@ -13,7 +16,6 @@ import { SettingsView } from "../features/sessions/SettingsView";
 import { TagEditor } from "../features/sessions/TagEditor";
 import { TranscriptView } from "../features/sessions/TranscriptView";
 import { ModelSwitch } from "../features/sessions/ModelSwitch";
-import { RunDescriptionView } from "../features/timeline/RunDescription";
 import { Timeline } from "../features/timeline/Timeline";
 import {
   DaemonConfig,
@@ -22,7 +24,9 @@ import {
   startDaemon,
   stopDaemon,
 } from "../transport/daemon";
-import { readDetails } from "../transport/files";
+import { exportLog, printWindow } from "../transport/export";
+import { readDetails, readTranscript } from "../transport/files";
+import { SessionDocument, documentFromEntries, documentFromTranscript, exportStem, sessionMarkdown } from "../transport/sessionExport";
 import {
   NewSessionOptions,
   SessionSocket,
@@ -30,8 +34,11 @@ import {
   createSession,
   emptySession,
 } from "../transport/session";
+import { Icon } from "../components/Icon";
 import { Splitter, usePaneSize } from "./Splitter";
 import { Startup } from "./Startup";
+import { commandKey, shortcut } from "./platform";
+import { useAttention } from "./useAttention";
 
 type LayoutChoice = "auto" | "focus" | "inspector";
 function savedLayout(): LayoutChoice {
@@ -39,11 +46,11 @@ function savedLayout(): LayoutChoice {
   catch { return "auto"; }
 }
 
-function connectionText(session: SessionState | null, port: number): string {
+function connectionText(session: SessionState | null): string {
   if (!session) return "Connecting…";
   switch (session.connection) {
     case "open":
-      return `Session ${session.sessionId} · port ${port}`;
+      return `Connected · ${session.sessionId}`;
     case "reconnecting":
       return "Reconnecting…";
     case "closed":
@@ -62,11 +69,9 @@ function retireSession(config: DaemonConfig, sessionId: string) {
 
 function StatusBar({
   session,
-  port,
   onNewSession,
 }: {
   session: SessionState | null;
-  port: number;
   onNewSession: () => void;
 }) {
   const usage = session?.usage;
@@ -82,7 +87,7 @@ function StatusBar({
         }`}
         aria-hidden="true"
       />
-      <span>{connectionText(session, port)}</span>
+      <span>{connectionText(session)}</span>
       {session?.missedEvents ? (
         <span
           className="statusbar__warn"
@@ -99,7 +104,7 @@ function StatusBar({
       <span className="statusbar__spacer" />
       {usage ? (
         <span title="Tokens the current request has used, out of its budget. The session list shows each session's total.">
-          This request: {usage.total_tokens.toLocaleString()} / {usage.budget_tokens.toLocaleString()} tokens
+          {usage.total_tokens.toLocaleString()} / {usage.budget_tokens.toLocaleString()} tokens
         </span>
       ) : null}
     </footer>
@@ -110,15 +115,21 @@ export function App() {
   const [phase, setPhase] = useState<Phase>({ name: "idle" });
   const [outputPath, setOutputPath] = useState<string | undefined>();
   const [historyOutputPath, setHistoryOutputPath] = useState<string | null>(null);
-  const [outputReturn, setOutputReturn] = useState<"conversation" | "activity" | "description" | null>(null);
+  const [outputReturn, setOutputReturn] = useState<"conversation" | "activity" | null>(null);
   const [layout, setLayout] = useState<LayoutChoice>(savedLayout);
   const [startupEnvironment, setStartupEnvironment] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [centerTab, setCenterTab] = useState<"conversation" | "outputs" | "guide" | "environment" | "activity" | "description">("conversation");
+  const [settingsTab, setSettingsTab] = useState<"settings" | "environment">("settings");
+  const [centerTab, setCenterTab] = useState<"conversation" | "outputs" | "guide" | "activity">("conversation");
   // An earlier session being read. Reading one never touches the live session.
   const [viewingSessionId, setViewingSessionId] = useState<string | null>(null);
   const [compareIds, setCompareIds] = useState<string[] | null>(null);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  // The session rendered for the print dialog; hidden on screen.
+  const [printText, setPrintText] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
   const [sessionTags, setSessionTags] = useState<string[]>([]);
   const [sessionModel, setSessionModel] = useState<string>("");
   const [sessionName, setSessionName] = useState("");
@@ -129,7 +140,7 @@ export function App() {
 
   // Pane sizes, remembered per divider. Minimums keep any pane from being
   // dragged out of existence.
-  const [sidebarWidth, setSidebarWidth] = usePaneSize("sidebar", 240, 170, 520);
+  const [sidebarWidth, setSidebarWidth] = usePaneSize("sidebar", 260, 200, 520);
   const [inspectorWidth, setInspectorWidth] = usePaneSize("inspector", 340, 260, 760);
   const [planHeight, setPlanHeight] = usePaneSize("plan", 330, 120, 1000);
   const [session, setSession] = useState<SessionState | null>(null);
@@ -137,6 +148,21 @@ export function App() {
   const live = useRef<{ id: string; busy: boolean } | null>(null);
   useEffect(() => { live.current = session ? { id: session.sessionId, busy: session.busy } : null; }, [session]);
   const connectionGeneration = useRef(0);
+  const inspectorShown = useRef(false);
+  useAttention(session);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 5_000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  // Print once the sheet is on the page; drop it after the dialog closes.
+  useEffect(() => {
+    if (printText === null) return;
+    const done = () => setPrintText(null);
+    window.addEventListener("afterprint", done);
+    const timer = setTimeout(() => { void printWindow().catch((problem) => setToast(`Could not open the print dialog: ${String(problem)}`)); }, 50);
+    return () => { clearTimeout(timer); window.removeEventListener("afterprint", done); };
+  }, [printText]);
   const startedAt = useRef(0);
 
   const connect = useCallback(async (resume?: string, options: NewSessionOptions = {}) => {
@@ -211,6 +237,34 @@ export function App() {
     };
   }, [connect]);
 
+  // Shortcuts on the platform's command key (⌘ on macOS, Ctrl on Windows/Linux):
+  // K palette, N new session, 1-4 views, \\ inspector, comma settings, F search.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!commandKey(event)) return;
+      const views = ["conversation", "outputs", "activity", "guide"] as const;
+      const key = event.key.toLowerCase();
+      const index = Number(event.key) - 1;
+      if (key === "k") setPaletteOpen((value) => !value);
+      else if (key === "n") setNewSessionOpen(true);
+      else if (event.key === ",") { setViewingSessionId(null); setCompareIds(null); setSettingsTab("settings"); setShowSettings((value) => !value); }
+      else if (event.key === "\\") {
+        const next: LayoutChoice = inspectorShown.current ? "focus" : "inspector";
+        setLayout(next);
+        try { localStorage.setItem("netzoo.layout.view", next); } catch { /* Keep the choice for this window. */ }
+      }
+      else if (key === "f") document.querySelector<HTMLInputElement>(".sl__search input")?.focus();
+      else if (index >= 0 && index < views.length) {
+        setShowSettings(false); setViewingSessionId(null); setCompareIds(null); setHistoryOutputPath(null); setOutputReturn(null);
+        if (views[index] === "outputs") setOutputPath(undefined);
+        setCenterTab(views[index]);
+      } else return;
+      event.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   if (phase.name !== "ready" || !session) {
     return startupEnvironment ? (
       <div className="startup-environment"><EnvironmentPane config={null} onClose={() => setStartupEnvironment(false)} /></div>
@@ -219,15 +273,64 @@ export function App() {
 
   const plan = session.view?.plan ?? null;
   const inspectorVisible = layout === "inspector" || (layout === "auto" && !showSettings && !viewingSessionId && !compareIds && centerTab === "conversation");
+  inspectorShown.current = inspectorVisible;
   const openSession = (sessionId: string) => {
     setShowSettings(false); setCompareIds(null); setHistoryOutputPath(null); setOutputReturn(null);
     if (sessionId === session.sessionId) { setViewingSessionId(null); setCenterTab("conversation"); return; }
     setCenterTab("conversation"); setViewingSessionId(sessionId);
   };
-  const openLiveOutput = (path: string, from: "conversation" | "activity" | "description") => {
+  const openLiveOutput = (path: string, from: "conversation" | "activity") => {
     setViewingSessionId(null); setShowSettings(false); setHistoryOutputPath(null);
     setOutputPath(path); setOutputReturn(from); setCenterTab("outputs");
   };
+  const showView = (view: "conversation" | "outputs" | "activity" | "guide") => {
+    setShowSettings(false); setViewingSessionId(null); setCompareIds(null); setHistoryOutputPath(null); setOutputReturn(null);
+    if (view === "outputs") setOutputPath(undefined);
+    setCenterTab(view);
+  };
+  const setInspector = (show: boolean) => {
+    const value: LayoutChoice = show ? "inspector" : "focus"; setLayout(value);
+    try { localStorage.setItem("netzoo.layout.view", value); } catch { /* Keep the choice for this window. */ }
+  };
+  const openSettings = (tab: "settings" | "environment") => {
+    setViewingSessionId(null); setCompareIds(null); setHistoryOutputPath(null); setOutputReturn(null);
+    setSettingsTab(tab); setShowSettings(true);
+  };
+  /** The session on screen: the saved one being read, else the live one. */
+  const exportDocument = async (): Promise<SessionDocument> => viewingSessionId
+    ? documentFromTranscript(await readTranscript(phase.config, viewingSessionId))
+    : documentFromEntries(session.sessionId, session.entries, {
+      name: sessionName, notes: sessionNotes, tags: sessionTags,
+      models: session.models ?? (sessionModel ? { response: sessionModel } : undefined),
+    });
+  const exportSession = async (format: "md" | "pdf") => {
+    setExportOpen(false);
+    try {
+      const doc = await exportDocument();
+      if (doc.turns.length === 0) { setToast("This session has no messages to export yet."); return; }
+      const text = sessionMarkdown(doc);
+      if (format === "pdf") setPrintText(text);
+      else setToast(await exportLog(text, "md", exportStem(doc)));
+    } catch (problem) {
+      setToast(`Export failed: ${problem instanceof Error ? problem.message : String(problem)}`);
+    }
+  };
+  const canExport = !showSettings && !compareIds;
+  const paletteCommands: PaletteCommand[] = [
+    { id: "new", group: "Actions", label: "New session…", hint: shortcut("N"), run: () => setNewSessionOpen(true) },
+    { id: "view-conversation", group: "Go to", label: "Conversation", hint: shortcut("1"), run: () => showView("conversation") },
+    { id: "view-outputs", group: "Go to", label: "Outputs", hint: shortcut("2"), keywords: "files results", run: () => showView("outputs") },
+    { id: "view-activity", group: "Go to", label: "Activity", hint: shortcut("3"), keywords: "log steps description", run: () => showView("activity") },
+    { id: "view-guide", group: "Go to", label: "Method guide", hint: shortcut("4"), keywords: "help methods", run: () => showView("guide") },
+    { id: "settings", group: "Go to", label: "Settings", hint: shortcut(","), keywords: "preferences provider model key", run: () => openSettings("settings") },
+    { id: "environment", group: "Go to", label: "Environment check", keywords: "docker doctor", run: () => openSettings("environment") },
+    { id: "inspector", group: "Actions", label: inspectorVisible ? "Hide inspector" : "Show inspector", hint: shortcut("\\"), keywords: "plan panel", run: () => setInspector(!inspectorVisible) },
+    { id: "search", group: "Actions", label: "Search sessions", hint: shortcut("F"), keywords: "find", run: () => setTimeout(() => document.querySelector<HTMLInputElement>(".sl__search input")?.focus(), 0) },
+    ...(canExport ? [
+      { id: "export-md", group: "Actions", label: "Export session as Markdown", keywords: "save report download", run: () => void exportSession("md") },
+      { id: "export-pdf", group: "Actions", label: "Export session as PDF…", keywords: "print report", run: () => void exportSession("pdf") },
+    ] : []),
+  ];
 
   return (
     <div
@@ -237,7 +340,18 @@ export function App() {
       }}
     >
       <aside className="sidebar" style={{ width: sidebarWidth }}>
-        <div className="sidebar__brand">NetZoo Agent</div>
+        <div className="sidebar__brand" data-tauri-drag-region>
+          <span className="sidebar__title" data-tauri-drag-region>NetZoo</span>
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label="New session"
+            title={`New session (${shortcut("N")}): give it a name, a model and tags`}
+            onClick={() => setNewSessionOpen(true)}
+          >
+            <Icon name="compose" />
+          </button>
+        </div>
         <SessionsPane
           config={phase.config}
           currentId={session.sessionId}
@@ -264,20 +378,15 @@ export function App() {
         <nav className="sidebar__links">
           <button
             type="button"
+            aria-pressed={showSettings}
             onClick={() => {
               setViewingSessionId(null);
               setHistoryOutputPath(null); setOutputReturn(null); setCenterTab("conversation");
+              setSettingsTab("settings");
               setShowSettings((value) => !value);
             }}
           >
-            {showSettings ? "Conversation" : "Settings & memory"}
-          </button>
-          <button
-            type="button"
-            title="Start a new experiment: give it a name, a model and tags"
-            onClick={() => setNewSessionOpen(true)}
-          >
-            New session
+            <Icon name="gear" /> Settings<kbd className="sidebar__kbd">{shortcut(",")}</kbd>
           </button>
         </nav>
       </aside>
@@ -289,61 +398,88 @@ export function App() {
       />
 
       <main className="workspace">
-        <header className="workspace__context">
-          <div><span>{viewingSessionId ? "Saved session" : "Current session"}</span>
-            {!viewingSessionId ? <SessionName config={phase.config} sessionId={session.sessionId} name={sessionName}
-              onSaved={(name) => { setSessionName(name); metaChanged(); }} /> : null}
-            <code>{viewingSessionId ?? session.sessionId}</code>{viewingSessionId ? <span className="workspace__readonly">Read only</span> : null}
-            {!viewingSessionId ? <>
-              <TagEditor config={phase.config} sessionId={session.sessionId} tags={sessionTags}
-                onSaved={(tags) => { setSessionTags(tags); metaChanged(); }} />
-              <NotesButton config={phase.config} sessionId={session.sessionId} notes={sessionNotes}
-                onSaved={(notes) => { setSessionNotes(notes); metaChanged(); }} />
-            </> : null}
+        <header className="toolbar" data-tauri-drag-region>
+          <div className="toolbar__session" data-tauri-drag-region>
+            {showSettings || compareIds ? null
+              : viewingSessionId ? <><span className="toolbar__title">Saved session</span><span className="workspace__readonly">Read only</span></>
+              : <>
+                <SessionName config={phase.config} sessionId={session.sessionId} name={sessionName}
+                  onSaved={(name) => { setSessionName(name); metaChanged(); }} />
+                <TagEditor config={phase.config} sessionId={session.sessionId} tags={sessionTags}
+                  onSaved={(tags) => { setSessionTags(tags); metaChanged(); }} />
+                <NotesButton config={phase.config} sessionId={session.sessionId} notes={sessionNotes}
+                  onSaved={(notes) => { setSessionNotes(notes); metaChanged(); }} />
+              </>}
           </div>
-          <label>Layout<select aria-label="Workspace layout" value={layout} onChange={(event) => {
-            const value = event.target.value as LayoutChoice; setLayout(value);
-            try { localStorage.setItem("netzoo.layout.view", value); } catch { /* Keep the choice for this window. */ }
-          }}><option value="auto">Automatic</option><option value="focus">Focus view</option><option value="inspector">Show inspector</option></select></label>
+          {showSettings ? (
+            <nav className="segmented" role="group" aria-label="Settings views">
+              <button type="button" aria-pressed={settingsTab === "settings"} onClick={() => setSettingsTab("settings")}>General</button>
+              <button type="button" aria-pressed={settingsTab === "environment"} onClick={() => setSettingsTab("environment")}>Environment</button>
+            </nav>
+          ) : !viewingSessionId && !compareIds ? (
+            <nav className="segmented" role="group" aria-label="Workspace views">
+              <button
+                type="button"
+                aria-pressed={centerTab === "conversation"}
+                title={`Conversation (${shortcut("1")})`}
+                onClick={() => { setOutputReturn(null); setCenterTab("conversation"); }}
+              >
+                Conversation
+              </button>
+              <button
+                type="button"
+                aria-pressed={centerTab === "outputs"}
+                title={`Files the runs wrote (${shortcut("2")})`}
+                onClick={() => { setOutputReturn(null); setOutputPath(undefined); setCenterTab("outputs"); }}
+              >
+                Outputs
+              </button>
+              <button type="button" aria-pressed={centerTab === "activity"} title={`Each run's steps, results, description and log (${shortcut("3")})`} onClick={() => { setOutputReturn(null); setCenterTab("activity"); }}>Activity</button>
+              <button
+                type="button"
+                aria-pressed={centerTab === "guide"}
+                title={`What each NetZoo method does and needs (${shortcut("4")})`}
+                onClick={() => { setOutputReturn(null); setCenterTab("guide"); }}
+              >
+                Guide
+              </button>
+            </nav>
+          ) : null}
+          {canExport ? <div className="menu">
+            <button className="icon-btn" type="button" aria-label="Export session" aria-haspopup="menu" aria-expanded={exportOpen}
+              title="Export this session as Markdown or PDF" onClick={() => setExportOpen((value) => !value)}>
+              <Icon name="share" />
+            </button>
+            {exportOpen ? <>
+              <div className="menu__backdrop" onClick={() => setExportOpen(false)} />
+              <div className="menu__list" role="menu" aria-label="Export session" onKeyDown={(event) => { if (event.key === "Escape") setExportOpen(false); }}>
+                <button type="button" role="menuitem" autoFocus onClick={() => void exportSession("md")}>Markdown file<span>Saved to Downloads</span></button>
+                <button type="button" role="menuitem" onClick={() => void exportSession("pdf")}>PDF…<span>Print dialog · Save as PDF</span></button>
+              </div>
+            </> : null}
+          </div> : null}
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label="Show inspector"
+            aria-pressed={inspectorVisible}
+            title={`${inspectorVisible ? "Hide" : "Show"} the plan and run activity (${shortcut("\\")})`}
+            onClick={() => setInspector(!inspectorVisible)}
+          >
+            <Icon name="sidebarRight" />
+          </button>
         </header>
         {historyOutputPath || (centerTab === "outputs" && outputReturn) ? <div className="workspace__return">
           <button className="btn btn--quiet btn--small" type="button" onClick={() => {
             if (historyOutputPath) setHistoryOutputPath(null);
             else { setCenterTab(outputReturn!); setOutputReturn(null); }
-          }}>{historyOutputPath ? "← Back to saved Activity" : outputReturn === "activity" ? "← Back to Activity" : outputReturn === "description" ? "← Back to Description" : "← Back to conversation"}</button>
+          }}>{historyOutputPath ? "← Back to saved Activity" : outputReturn === "activity" ? "← Back to Activity" : "← Back to conversation"}</button>
           <span>Output preview · {historyOutputPath ?? outputPath}</span>
         </div> : null}
-        {!showSettings && !viewingSessionId && !compareIds ? (
-          <nav className="workspace__tabs" role="group" aria-label="Workspace views">
-            <button
-              type="button"
-              aria-pressed={centerTab === "conversation"}
-              onClick={() => { setOutputReturn(null); setCenterTab("conversation"); }}
-            >
-              Conversation
-            </button>
-            <button
-              type="button"
-              aria-pressed={centerTab === "outputs"}
-              onClick={() => { setOutputReturn(null); setOutputPath(undefined); setCenterTab("outputs"); }}
-            >
-              Outputs
-            </button>
-            <button
-              type="button"
-              aria-pressed={centerTab === "guide"}
-              onClick={() => { setOutputReturn(null); setCenterTab("guide"); }}
-            >
-              Method guide
-            </button>
-            <button type="button" aria-pressed={centerTab === "environment"} onClick={() => { setOutputReturn(null); setCenterTab("environment"); }}>Environment</button>
-            <button type="button" aria-pressed={centerTab === "activity"} onClick={() => { setOutputReturn(null); setCenterTab("activity"); }}>Activity</button>
-            <button type="button" aria-pressed={centerTab === "description"} title="What each run did, in words: the request, the method, what ran and the conclusion" onClick={() => { setOutputReturn(null); setCenterTab("description"); }}>Description</button>
-          </nav>
-        ) : null}
         <div className="workspace__content">
           {showSettings ? (
-            <SettingsView config={phase.config} onClose={() => setShowSettings(false)} />
+            settingsTab === "environment" ? <EnvironmentPane config={phase.config} />
+              : <SettingsView config={phase.config} onClose={() => setShowSettings(false)} />
           ) : compareIds ? (
             <CompareView
               config={phase.config}
@@ -374,22 +510,17 @@ export function App() {
             </>
           ) : centerTab === "outputs" ? (
             <FilesPane key={session.sessionId} config={phase.config} initialPath={outputPath} onOpenSession={openSession} refreshToken={session.busy} />
-          ) : centerTab === "environment" ? (
-            <EnvironmentPane config={phase.config} />
           ) : centerTab === "guide" ? (
             <NetZooPyGuide />
           ) : null}
           <div className="workspace__page" hidden={showSettings || !!viewingSessionId || !!compareIds || centerTab !== "activity"}>
             <Timeline key={`activity-${session.sessionId}`} trace={session.trace} entries={session.entries} sessionId={session.sessionId} busy={session.busy} incomplete={session.missedEvents} onOpenOutput={(path) => openLiveOutput(path, "activity")} />
           </div>
-          <div className="workspace__page" hidden={showSettings || !!viewingSessionId || !!compareIds || centerTab !== "description"}>
-            <section className="pane"><header className="pane__header"><span>Run description</span></header>
-              <RunDescriptionView trace={session.trace} entries={session.entries} onOpenOutput={(path) => openLiveOutput(path, "description")} /></section>
-          </div>
           <div className="workspace__page" hidden={showSettings || !!viewingSessionId || !!compareIds || centerTab !== "conversation"}>
             <Conversation
               key={session.sessionId}
               session={session}
+              config={phase.config}
               onAnswer={(text) => socket.current?.answer(text)}
               onSlash={(command) => socket.current?.answer(command, false)}
               onApprove={(hash) => socket.current?.approveExecution(hash)}
@@ -440,9 +571,22 @@ export function App() {
         />
       ) : null}
 
+      {paletteOpen ? (
+        <CommandPalette
+          config={phase.config}
+          commands={paletteCommands}
+          currentId={session.sessionId}
+          onOpenSession={openSession}
+          onClose={() => setPaletteOpen(false)}
+        />
+      ) : null}
+
+      {toast ? <div className="toast" role="status">{toast}<button type="button" aria-label="Dismiss" onClick={() => setToast(null)}>×</button></div> : null}
+
+      {printText !== null ? createPortal(<article className="print-sheet"><Markdown>{printText}</Markdown></article>, document.body) : null}
+
       <StatusBar
         session={session}
-        port={phase.config.port}
         onNewSession={() => {
           setCenterTab("conversation");
           void connect();

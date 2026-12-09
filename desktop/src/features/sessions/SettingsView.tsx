@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 import { DaemonConfig } from "../../transport/daemon";
 import { EffectiveSettings, formatBytes, readSettings } from "../../transport/files";
 import { MemoryView } from "./MemoryView";
+import { NotificationSettings } from "./NotificationSettings";
 import { ProviderSettings } from "./ProviderSettings";
 import { TimeZoneSettings } from "./TimeZoneSettings";
 
@@ -53,6 +54,7 @@ export function SettingsView({ config, onClose }: { config: DaemonConfig; onClos
       </header>
       <div className="pane__scroll set">
         <TimeZoneSettings />
+        <NotificationSettings />
         <ProviderSettings config={config} onSaved={() => readSettings(config).then(setSettings).catch(() => undefined)} />
         <MemoryView config={config} />
         {error ? <div className="fv__error">{error}</div> : null}

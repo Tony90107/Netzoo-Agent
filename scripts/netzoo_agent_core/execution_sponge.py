@@ -31,6 +31,10 @@ def sponge_input_errors(decision: Any) -> list[str]:
     return errors
 
 
+JASPAR_DEFAULT = "JASPAR2026"
+"""The JASPAR release SPONGE uses when the request names none (the newest pyjaspar 4.0.0 knew, 2026-12-01)."""
+
+
 @tool
 def build_priors(
     output_dir: str,
@@ -57,8 +61,9 @@ def build_priors(
     ]
     if sponge_tf_names:
         command += ["--tf-names", ",".join(sponge_tf_names)]
-    if jaspar_release:
-        command += ["--jaspar-release", jaspar_release]
+    # Phase 6 (2026-12-01): an unstated release is pinned, never "the newest", so the same request gives the same
+    # motifs later; the release used is in SPONGE's manifest and the run manifest.
+    command += ["--jaspar-release", jaspar_release or JASPAR_DEFAULT]
     return _run_command(command, additional_output_files=[str(root / name) for name in SPONGE_ARTIFACTS])
 
 

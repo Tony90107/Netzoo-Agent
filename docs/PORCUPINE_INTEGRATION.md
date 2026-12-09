@@ -31,6 +31,18 @@ These are rejected before anything runs:
 - binary `.npy`/`.mat`/`.h5` LIONESS exports, which have no edge labels;
 - duplicate edges or sample IDs;
 - non-numeric values;
+- values that are not edge weights (2026-12-06), each with its own reason:
+  - networkx/igraph graph files (GraphML, GML, GEXF, Pajek, headerless edge lists; pickles and R data files are
+    never opened, since loading one runs code from the file). GraphML/GML/GEXF up to 50 MB are read with
+    networkx to say what the edges carry: no numeric attribute, one weight (one network), or several;
+  - an edge list with no weight column, or a single one (one network, not one per sample);
+  - per-node tables: one gene or regulator per row followed by numbers (an indegree, outdegree or
+    targeting-score matrix);
+  - columns named as network summary statistics (indegree, outdegree, degree, strength, betweenness,
+    closeness, eigenvector, pagerank, hub, authority, clustering, targeting score, ...);
+  - only 0 and 1 in the table (edge presence, not weight);
+  - per-node summaries copied onto edges: in the first 200,000 rows, every edge of each regulator (or of each
+    target) has the same value in each sample, with at least two such nodes and values that vary;
 - fewer than 8 samples;
 - a GMT whose genes match no network target (for example symbols against Ensembl IDs);
 - no pathway inside `min_pathway_size..max_pathway_size`.

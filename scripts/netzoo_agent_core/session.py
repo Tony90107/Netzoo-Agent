@@ -307,9 +307,20 @@ def save_session(
         "run_id": state.get("run_id"),
         # Harness repair P3: the task's questions, answers and rounds -- apart from the messages, so compaction keeps it.
         "task_state": state.get("task_state"),
+        # Phase 7 (2026-12-01): the dry-run preview /execute acts on, so a resumed session can still execute it (the
+        # execution turn plans and evaluates it again before anything runs).
+        "preview": state.get("preview"),
     }
-    _write_json_atomic(path, payload)
+    with _session_lock(path):
+        _write_json_atomic(path, payload)
     return path
+
+
+def _session_lock(path: Path):
+    """One writer at a time per session file (phase 7: the CLI and the desktop app could both write it)."""
+    from .memory.storage import _exclusive_file_lock
+
+    return _exclusive_file_lock(path.with_name(path.name + ".lock"))
 
 
 def load_session(
@@ -333,9 +344,10 @@ def save_task_state(session_id: str, task_state: dict | None) -> None:
     path = _session_path(session_id)
     if not path.exists():
         return
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    payload.update(task_state=task_state, updated_at=time.time())
-    _write_json_atomic(path, payload)
+    with _session_lock(path):  # phase 7: read, change and write under the session's lock
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload.update(task_state=task_state, updated_at=time.time())
+        _write_json_atomic(path, payload)
 
 
 def load_session_payload(session_id: str) -> dict:

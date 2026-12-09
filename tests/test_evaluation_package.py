@@ -27,7 +27,6 @@ HISTORICAL_EXPORTS = [
     "render_compact_execution_response",
     "render_execution_response",
     "render_needs_input_response",
-    "render_preference_confirmation_response",
     "evaluate_step_result",
     "recover_workflow_plan",
 ]

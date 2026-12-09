@@ -1,0 +1,24 @@
+# A preparation step (phase 8, 2026-12-01); see workflows/preparation/sponge.yaml for how these specs are checked.
+policy_version: 2
+kind: preparation
+workflow: NORMALIZE-EXPRESSION
+action: normalize_expression
+description: Normalize a raw gene-by-sample count matrix with SNAIL (smooth quantile, PySNAIL), RLE, TMM, quantile or FPKM.
+required_inputs: [expression_file, output_file]
+optional_inputs: [groups_file, snail_aggregation, normalization_method, gene_lengths_file, log_transform, log_choice, batch_file]
+defaults: {groups_file: "", snail_aggregation: median, normalization_method: snail, gene_lengths_file: "", log_transform: "", log_choice: "", batch_file: ""}
+produces: [normalized expression matrix, "<output>.normalization.json"]
+conventions:
+  - Every method takes raw read counts (advisor decision, 2026-11-11); TPM, FPKM, CPM, log values and microarray intensities are refused (R8).
+  - "Raw counts: non-negative whole numbers (or RSEM-like expected counts) with a maximum of at least 100."
+  - Gene IDs and sample names are unique; at least two samples; no missing or infinite values.
+  - SNAIL groups come from a groups file (sample, group); without one, all samples are one group.
+  - FPKM needs a gene-lengths file (gene, length).
+  - "batch_file (sample, batch): ComBat-seq (sva) corrects batch effects on the raw counts first, keeping the groups file as the condition; the method then normalizes its adjusted counts. Order: ComBat-seq, normalization, optional log."
+  - ComBat-seq needs at least two batches, at least two samples in each, and groups not confounded with batch.
+  - "log_transform: log2p1 takes log2(x+1) (what a plain log(x+1) means), log1p the natural log(x+1), of the normalized values, after any method; empty means none."
+input_checks:
+  - text: "at least two samples are required for between-sample normalization."
+    scope: file
+  - text: "Every method takes raw read counts"
+    scope: request

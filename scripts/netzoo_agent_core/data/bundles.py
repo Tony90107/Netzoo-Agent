@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -240,8 +242,10 @@ check 2026-11-28: without this the bulk matrix of data/porcupine-demo-ov was off
 
 
 def looks_single_cell(path: Path) -> bool:
-    """A 10x Matrix Market directory, or a table whose first rows are at least half zeros and not only 0 and 1 (a
-    mutation table is sparse too)."""
+    """A 10x Matrix Market directory, or a table that reads as cells (phase 6, 2026-12-01: sparsity alone took a
+    mutation table, 97% zeros with counts up to 9, for a cells matrix): at least half its values zero, none negative,
+    some above 1, and its columns are cells -- barcode-like names, or a table beside it that lists them (cell
+    metadata, which SCORPION needs anyway). Used only to find files; a file the user names is checked by SCORPION."""
     if path.is_dir():
         return any((path / name).is_file() for name in _TEN_X)
     try:
@@ -254,8 +258,37 @@ def looks_single_cell(path: Path) -> bool:
     import numpy as np
 
     finite = values[np.isfinite(values)]
-    return (finite.size > 0 and float((finite == 0).mean()) >= SINGLE_CELL_MIN_ZEROS
-            and bool((finite > 1).any()))
+    sparse = (finite.size > 0 and float((finite == 0).mean()) >= SINGLE_CELL_MIN_ZEROS and bool((finite > 1).any())
+              and not bool((finite < 0).any()))
+    return sparse and (_barcode_columns(frame.columns) or _cells_listed_beside(path, frame.columns))
+
+
+_BARCODE = re.compile(r"(?:^|[_:-])[ACGT]{10,}(?:-\d+)?$")
+
+
+def _barcode_columns(columns) -> bool:
+    """Most column names end in a cell barcode (10x: AAACCTGAGAAACCAT-1)."""
+    names = [str(name) for name in columns]
+    return bool(names) and sum(bool(_BARCODE.search(name)) for name in names) >= 0.8 * len(names)
+
+
+def _cells_listed_beside(table: Path, columns) -> bool:
+    """A table beside this one lists at least half its columns in its first column (a cell metadata table)."""
+    import pandas as pd
+
+    names = {str(name) for name in columns}
+    if not names:
+        return False
+    for other in sorted(table.parent.iterdir()):
+        if other == table or not other.is_file() or other.suffix.casefold() not in (".tsv", ".csv", ".txt", ".tab"):
+            continue
+        try:
+            ids = set(pd.read_csv(other, sep=None, engine="python", usecols=[0]).iloc[:, 0].astype(str))
+        except Exception:  # noqa: BLE001
+            continue
+        if len(names & ids) >= 0.5 * len(names):
+            return True
+    return False
 
 
 def _ten_x_directory(directory: Path) -> Path | None:

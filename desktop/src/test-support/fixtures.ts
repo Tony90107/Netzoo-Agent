@@ -25,7 +25,6 @@ export function makePlan(overrides: Partial<WorkflowPlan> = {}): WorkflowPlan {
     status: "needs_input",
     question: null,
     workflow_handoff: null,
-    preference_proposals: [],
     memory_notes: [],
     policy_hash: null,
     policy_notes: [],

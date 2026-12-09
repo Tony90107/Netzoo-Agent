@@ -18,7 +18,6 @@ from .rendering import (
     render_input_confirmation_response,  # noqa: F401 -- compatibility facade attribute
     render_plan_evaluation,
     render_plan_rejection_response,
-    render_preference_confirmation_response,
     render_verbose_execution_response,
 )
 from .step_results import evaluate_step_result
@@ -38,7 +37,6 @@ __all__ = [
     "render_compact_execution_response",
     "render_execution_response",
     "render_needs_input_response",
-    "render_preference_confirmation_response",
     "evaluate_step_result",
     "recover_workflow_plan",
 ]

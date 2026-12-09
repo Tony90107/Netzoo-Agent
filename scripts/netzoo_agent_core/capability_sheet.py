@@ -29,7 +29,7 @@ from workflow_registry import ACTION_DEFINITIONS, RUN_ACTIONS
 
 __all__ = ["SheetEntry", "SHEET_PATH", "data_units", "result_forms", "RESULT_FORMS", "load_sheet", "sheet_entries",
            "lean_entries",
-           "entry", "in_view", "produced_text", "produces_ids", "not_produced_ids", "result_families"]
+           "entry", "produced_text", "result_families"]
 
 SHEET_PATH = Path(__file__).resolve().parents[1] / "capability_sheet.yaml"
 
@@ -247,16 +247,3 @@ def entry(key: str) -> SheetEntry:
     return sheet_entries()[key]
 
 
-def in_view(item: SheetEntry, single_cell: bool) -> bool:
-    """2026-11-08: the entries a request is checked against. A request about bulk samples (or not saying) never sees
-    the single-cell workflow's entries, so its check prompt and schema stay as they were; a single-cell request sees
-    every entry, and `capability_check._fitting` keeps only the ones that take single cells."""
-    return single_cell or ("bulk_samples" in item.data_units and item.action != "run_scorpion")
-
-
-def produces_ids(single_cell: bool = False) -> tuple[str, ...]:
-    return tuple(key for key, item in sheet_entries().items() if item.kind == "produces" and in_view(item, single_cell))
-
-
-def not_produced_ids(single_cell: bool = False) -> tuple[str, ...]:
-    return tuple(key for key, item in sheet_entries().items() if item.kind != "produces" and in_view(item, single_cell))

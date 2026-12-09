@@ -93,6 +93,7 @@ SHORT_INPUT_LABELS: dict[str, str] = {
     "design_file": "covariate design matrix",
     "groups_file": "sample groups file",
     "gene_lengths_file": "gene-lengths file",
+    "batch_file": "sample batch file",
     "network_file": "TF-gene (bipartite) network",
     "omics_layer_1": "omics layer 1",
     "omics_layer_2": "omics layer 2",

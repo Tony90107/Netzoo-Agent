@@ -7,13 +7,15 @@ found in the request and maps the needs to methods (`normalization_request.metho
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .strict_schema import strict_json_schema
 
-__all__ = ["NormalizationChoice", "NormalizationNeedProposal", "NeedReading", "NormalizationNeed"]
+__all__ = ["NormalizationChoice", "NormalizationNeedProposal", "NeedReading", "NormalizationNeed",
+           "log_transform_value"]
 
 NormalizationNeed = Literal["sequencing_depth", "gene_length", "group_differences", "same_distribution"]
 NormalizationMethod = Literal["snail", "rle", "tmm", "quantile", "fpkm"]
@@ -54,3 +56,20 @@ class NormalizationChoice(BaseModel):
     source: Literal["named", "need", "default", "answered"]
     needs: list[NeedReading] = Field(default_factory=list)
     candidates: list[NormalizationMethod] = Field(default_factory=list)
+
+
+def log_transform_value(value: str) -> str | None:
+    """A log_transform setting's words as the field takes them: log2p1 (a plain log), log1p (ln) or None; any other
+    words (log10) are returned as given, for the field to refuse."""
+    words = re.sub(r"\s+", "", value.strip().casefold())
+    if words in ("", "none", "no", "false", "off", "0"):
+        return None
+    if "log10" in words:
+        return value
+    # 2026-12-06 (user): a plain log means log2; the natural log only when named.
+    if words in ("log1p", "ln", "natural", "naturallog") or re.fullmatch(r"ln\([^()]*\+1\)", words):
+        return "log1p"
+    if words.startswith("log2") or words in ("yes", "true", "on", "1", "log") or re.fullmatch(
+            r"log\([^()]*\+1\)", words):
+        return "log2p1"
+    return value

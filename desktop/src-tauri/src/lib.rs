@@ -182,12 +182,29 @@ fn open_output_file(daemon: State<'_, Daemon>, path: String, reveal: bool) -> Re
     })
 }
 
+/// A file-name stem from a session name: letters, digits, `-` and `_` only.
+fn export_stem(stem: Option<String>) -> String {
+    let cleaned: String = stem
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .chars()
+        .take(60)
+        .collect();
+    if cleaned.is_empty() { "netzoo-run".into() } else { cleaned }
+}
+
 #[tauri::command]
-fn export_run_log(contents: String, format: String) -> Result<String, String> {
+fn export_run_log(contents: String, format: String, stem: Option<String>) -> Result<String, String> {
     use std::io::Write;
-    if !matches!(format.as_str(), "txt" | "json") || contents.len() > 20_000_000 {
+    if !matches!(format.as_str(), "txt" | "json" | "md") || contents.len() > 20_000_000 {
         return Err(
-            "Logs must be text or JSON and smaller than 20 MB. Filter the log before exporting."
+            "Exports must be text, JSON or Markdown and smaller than 20 MB. Filter the log before exporting."
                 .into(),
         );
     }
@@ -198,11 +215,8 @@ fn export_run_log(contents: String, format: String) -> Result<String, String> {
     if !directory.is_dir() {
         return Err("Your Downloads directory is unavailable. Use Copy matches instead.".into());
     }
-    let path = directory.join(format!(
-        "netzoo-run-{}.{}",
-        uuid::Uuid::new_v4().simple(),
-        format
-    ));
+    let short = uuid::Uuid::new_v4().simple().to_string();
+    let path = directory.join(format!("{}-{}.{}", export_stem(stem), &short[..8], format));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -211,6 +225,36 @@ fn export_run_log(contents: String, format: String) -> Result<String, String> {
     file.write_all(contents.as_bytes())
         .map_err(|error| error.to_string())?;
     Ok(format!("Saved to {}", path.display()))
+}
+
+/// Tell the person a turn finished or needs them while the window is in the
+/// background: a system notification, the Dock badge (macOS/Linux) and a
+/// bounce or taskbar flash. Called only by the window, with its own text.
+#[tauri::command]
+fn notify_attention(app: tauri::AppHandle, window: tauri::WebviewWindow, title: String, body: String) {
+    use tauri_plugin_notification::NotificationExt;
+    let title: String = title.chars().take(120).collect();
+    let body: String = body.chars().take(400).collect();
+    let _ = app.notification().builder().title(title).body(body).show();
+    #[cfg(not(target_os = "windows"))]
+    let _ = window.set_badge_count(Some(1));
+    let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+}
+
+/// The person is back: clear the badge and stop any bounce or flash.
+#[tauri::command]
+fn clear_attention(window: tauri::WebviewWindow) {
+    #[cfg(not(target_os = "windows"))]
+    let _ = window.set_badge_count(None);
+    let _ = window.request_user_attention(None);
+}
+
+/// The print dialog, where "Save as PDF" lives. WKWebView ignores
+/// `window.print()`, so macOS goes through the webview; elsewhere the window
+/// calls `window.print()` itself.
+#[tauri::command]
+fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.print().map_err(|error| error.to_string())
 }
 
 fn mint_token() -> String {
@@ -287,14 +331,22 @@ mod tests {
 
     #[test]
     fn log_exports_reject_other_formats_and_oversized_content() {
-        assert!(export_run_log("test".into(), "sh".into()).is_err());
-        assert!(export_run_log("x".repeat(20_000_001), "txt".into()).is_err());
+        assert!(export_run_log("test".into(), "sh".into(), None).is_err());
+        assert!(export_run_log("x".repeat(20_000_001), "txt".into(), None).is_err());
+    }
+
+    #[test]
+    fn export_names_keep_only_safe_characters() {
+        assert_eq!(export_stem(None), "netzoo-run");
+        assert_eq!(export_stem(Some("../PCA on 40 tumours!".into())), "PCA-on-40-tumours");
+        assert_eq!(export_stem(Some("肺癌".into())), "netzoo-run");
     }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .manage(Daemon {
             token: mint_token(),
             port: configured_port(),
@@ -307,13 +359,21 @@ pub fn run() {
             check_environment,
             open_external_url,
             open_output_file,
-            export_run_log
+            export_run_log,
+            notify_attention,
+            clear_attention,
+            print_page
         ])
         .setup(|app| {
             // Without an application menu, macOS never delivers Cmd-C/V/X or
             // Cmd-A to the webview, so the task box cannot be pasted into.
             // Pasting a file path is the ordinary way to answer this agent.
+            // Windows and Linux need no menu for that, and there the default
+            // one would add a File/Edit/View bar across the top of the window.
+            #[cfg(target_os = "macos")]
             app.set_menu(tauri::menu::Menu::default(app.handle())?)?;
+            #[cfg(not(target_os = "macos"))]
+            let _ = app;
             Ok(())
         })
         .build(tauri::generate_context!())

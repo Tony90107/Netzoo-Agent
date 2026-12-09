@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 
-from ..contracts import PROSE_PATH_TERMINATORS, PreferenceProposal, _ui_text
+from ..contracts import PROSE_PATH_TERMINATORS, _ui_text
 from ..routing import CONTEXT7_LIBRARY_ALIASES, _extract_named_path
 from ..routing.discovery import _extract_explicit_role_path
 from ..routing.role_paths import _alias_pattern, _parenthesized_role_path
@@ -27,7 +27,7 @@ INPUT_LABELS = {
     "lioness_output": _ui_text("sample-specific LIONESS output"),
     "output_dir": _ui_text("output directory"),
 }
-INPUT_LABELS.update({"groups_file": _ui_text("sample groups file"), "gene_lengths_file": _ui_text("gene-lengths file"), "normalization_method": _ui_text("normalization method"), "mutation_file": _ui_text("somatic mutation matrix"), "exon_size_file": _ui_text("gene/exon-size CSV"), "cancer_gene_file": _ui_text("cancer-gene list"), "pathway_file": _ui_text("GMT pathway file")})
+INPUT_LABELS.update({"groups_file": _ui_text("sample groups file"), "gene_lengths_file": _ui_text("gene-lengths file"), "batch_file": _ui_text("sample batch file"), "normalization_method": _ui_text("normalization method"), "mutation_file": _ui_text("somatic mutation matrix"), "exon_size_file": _ui_text("gene/exon-size CSV"), "cancer_gene_file": _ui_text("cancer-gene list"), "pathway_file": _ui_text("GMT pathway file")})
 
 _PATHLIKE_SUFFIXES = frozenset({".tsv", ".tab", ".txt", ".csv", ".gmt", ".npy"})
 def _looks_like_path(value: str) -> bool:
@@ -40,10 +40,15 @@ def _looks_like_path(value: str) -> bool:
     )
 
 def _has_explicit_file_binding(task: str, aliases: tuple[str, ...]) -> bool:
+    """A role named with an assignment ("GMT = h", "表現矩陣是 x", a quoted value): its value need not look like a path.
+
+    2026-12-06: "at", "as", "is" and "to" no longer count -- "a Hallmark GMT to find heterogeneous pathways" bound
+    pathway_file to "find", "the expression to build networks" expression_file to "build". After those words only a
+    value that looks like a path is taken (`_looks_like_path`)."""
     names = _alias_pattern(aliases)
     return bool(
         re.search(
-            rf"(?:{names})\s*(?:(?:是|為|=|:|：)|\b(?:at|as|is|to)\b|['\"])",
+            rf"(?:{names})\s*(?:(?:是|為|=|:|：)|['\"])",
             task,
             flags=re.IGNORECASE,
         )
@@ -101,7 +106,7 @@ def _task_path(task: str, field_name: str) -> str | None:
             "輸出",
         ),
     }
-    aliases_by_field.update({"groups_file": ("groups_file", "groups file", "group file", "sample groups", "groups", "分組檔", "分組"), "gene_lengths_file": ("gene_lengths_file", "gene lengths", "gene-lengths file", "gene length file", "lengths", "基因長度"), "mutation_file": ("mutation_file", "mutation", "mutations", "somatic mutation", "突變矩陣"), "exon_size_file": ("exon_size_file", "exon size", "gene length", "esize", "外顯子長度"), "cancer_gene_file": ("cancer_gene_file", "cancer genes", "cancer-gene list", "cangenes", "癌症基因"), "pathway_file": ("pathway_file", "pathway", "GMT", "gene set", "路徑"), "cell_metadata_file": ("cell_metadata_file", "cell metadata", "cell annotations", "cell annotation", "細胞註解", "細胞資訊")})
+    aliases_by_field.update({"groups_file": ("groups_file", "groups file", "group file", "sample groups", "groups", "分組檔", "分組"), "gene_lengths_file": ("gene_lengths_file", "gene lengths", "gene-lengths file", "gene length file", "lengths", "基因長度"), "batch_file": ("batch_file", "batch file", "batches file", "batch labels", "batch table", "batches", "批次檔", "批次"), "mutation_file": ("mutation_file", "mutation", "mutations", "somatic mutation", "突變矩陣"), "exon_size_file": ("exon_size_file", "exon size", "gene length", "esize", "外顯子長度"), "cancer_gene_file": ("cancer_gene_file", "cancer genes", "cancer-gene list", "cangenes", "癌症基因"), "pathway_file": ("pathway_file", "pathway", "GMT", "gene set", "路徑"), "cell_metadata_file": ("cell_metadata_file", "cell metadata", "cell annotations", "cell annotation", "細胞註解", "細胞資訊")})
     if explicit := _extract_explicit_role_path(task, field_name):
         return explicit
     if field_name == "cell_expression_file" and len(tenx := tenx_directories(task)) == 1: return tenx[0]  # by content
@@ -154,95 +159,3 @@ def documentation_library_for_task(task: str) -> str | None:
     return None
 
 
-def extract_preference_proposals(task: str) -> list[PreferenceProposal]:
-    """Parse only explicit durable-preference requests from the latest user turn."""
-    if not re.search(
-        r"(remember|always|from now on|make .{0,20} default|"
-        r"記住|永遠|從現在起|以後|設為預設|預設為)",
-        task,
-        flags=re.IGNORECASE,
-    ):
-        return []
-
-    proposals: list[PreferenceProposal] = []
-    output_match = re.search(
-        r"(?:default\s+output(?:\s+directory|\s+dir)?|預設輸出(?:資料夾|目錄)?)"
-        r"\s*(?:is|=|:|：|為|是)?\s*([^\s，,。；;]+)",
-        task,
-        flags=re.IGNORECASE,
-    )
-    if output_match:
-        proposals.append(
-            PreferenceProposal(
-                key="default_output_dir",
-                value=output_match.group(1).strip("'\".。"),
-                reason="The user explicitly requested a persistent default output directory.",
-            )
-        )
-
-    if re.search(
-        r"(reuse|re-use|重用|沿用).{0,24}(last|previous|上次|之前).{0,12}(input|輸入)",
-        task,
-        re.IGNORECASE,
-    ):
-        disabled = bool(
-            re.search(
-                r"(do not|don't|never|不要|不可|停止).{0,20}(reuse|重用|沿用)",
-                task,
-                re.IGNORECASE,
-            )
-        )
-        proposals.append(
-            PreferenceProposal(
-                key="reuse_last_inputs",
-                value="false" if disabled else "true",
-                reason="The user explicitly requested a persistent input-reuse preference.",
-            )
-        )
-
-    if re.search(
-        r"(demo|toy|示範|測試).{0,20}(autofill|auto.?fill|自動補|自動選)",
-        task,
-        re.IGNORECASE,
-    ):
-        disabled = bool(
-            re.search(r"(do not|don't|never|不要|不可|關閉)", task, re.IGNORECASE)
-        )
-        proposals.append(
-            PreferenceProposal(
-                key="allow_demo_autofill",
-                value="false" if disabled else "true",
-                reason="The user explicitly requested a persistent demo-autofill preference.",
-            )
-        )
-
-    preferred = None
-    normalized = task.casefold()
-    for label, value in (
-        ("lioness co-expression", "lioness_coexpression"),
-        ("lioness coexpression", "lioness_coexpression"),
-        ("lioness-panda", "lioness_panda"),
-        ("lioness panda", "lioness_panda"),
-        ("lioness-puma", "lioness_puma"),
-        ("lioness puma", "lioness_puma"),
-        ("condor", "condor"),
-        ("puma", "puma"),
-        ("panda", "panda"),
-    ):
-        if label in normalized and re.search(
-            r"(preferred|default|偏好|預設).{0,24}(workflow|流程|工作流)|"
-            r"(workflow|流程|工作流).{0,24}(preferred|default|偏好|預設)",
-            normalized,
-            flags=re.IGNORECASE,
-        ):
-            preferred = value
-            break
-    if preferred:
-        proposals.append(
-            PreferenceProposal(
-                key="preferred_workflow",
-                value=preferred,
-                reason="The user explicitly requested a persistent preferred workflow.",
-            )
-        )
-    return proposals

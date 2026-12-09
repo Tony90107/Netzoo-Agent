@@ -50,7 +50,11 @@ R9  (2026-11-21, scorpion.yaml) A SCORPION comparison needs two built networks o
     request asks for a comparison from one stated patient or donor, naming no replicate or other grouping, is
     refused (`single_source_comparison`). R8, R9 and R10 give code-written reasons.
 R10 (2026-11-21, output_capability.incompatible_input_artifacts) The first step's contract refuses an input the
-    request says the user already has (F080: computed co-expression networks for PORCUPINE).
+    request says the user already has (F080: computed co-expression networks for PORCUPINE). 2026-12-06: also
+    PORCUPINE's per-node summaries (indegree, outdegree, targeting scores) and networks without edge weights.
+R20 (2026-12-06; user decision 2026-10-23, DO + partial) Runs first: a request asking for a result no workflow in scope
+    gives (R6's evidence) and for one a step of the plan gives is a partial DO naming the first as not done; the
+    model's own refusal of exactly that part (its decline_quote) becomes the same partial DO. Nothing runs on its own.
 R15 (2026-11-23, flag NETZOO_LEAN_CONDITION_CHECK, off) A DO whose request leaves a condition of the plan's contracts
     unstated (priors, GMT, sample count, raw counts...) becomes a question: code lists the conditions, Jev only says
     whether the request states each one (`required_conditions`).
@@ -139,7 +143,13 @@ def _six_preparation_line(name: str, line: str) -> str:
             f"normalizes a raw count matrix between samples -- {methods}. It writes a normalized expression matrix that "
             f"{_six_readers(CHAINABLE_ACTIONS)} can then read. Required inputs: {', '.join(normalize.required_inputs)}. "
             "Controls: normalization_method snail (default), rle, tmm, quantile or fpkm (fpkm needs gene_lengths_file); "
-            f"{_defaults('normalize_expression', skip=('normalization_method', 'gene_lengths_file'))}.")
+            "log_transform none (default), log2p1 = log2(x+1) (a plain log(x+1)) or log1p = natural log(x+1) of the "
+            "normalized values, after any "
+            "method; log2p1 is added on its own when PCA, t-SNE, UMAP, PANDA or LIONESS-PANDA comes next (unless the "
+            "request says no log), and offered as a choice otherwise; "
+            "batch_file (sample, batch) runs ComBat-seq batch correction on the raw counts before the method (the "
+            "groups file is kept as the condition), for requests to correct batch effects or that name ComBat-seq; "
+            f"{_defaults('normalize_expression', skip=('normalization_method', 'gene_lengths_file', 'log_transform'))}.")
 
 
 def tools_text() -> str:
@@ -367,259 +377,41 @@ class LeanDecision:
     """Each model call: model, input_tokens, output_tokens, cost_usd, duration_ms (for the app's usage record)."""
     decline_quote: str = ""
     """R6: the request's words for the result no workflow in scope gives (the refusal names them, never a reason)."""
+    partial_quote: str = ""
+    """R20: a DO for part of the request; these are the request's words for the part no workflow in scope gives."""
 
     def as_dict(self) -> dict:
         return {"kind": self.kind, "workflows": self.steps, "question": self.question, "reply": self.reply,
                 "rules": self.rules, "notes": self.notes}
 
 
-from .request_facts import (  # noqa: E402 - the readers the rules below use
+from .request_facts import (  # noqa: E402 - readers this module and lean_call use
     _units,
     _found,
-    _stated_value,
-    _stated,
-    _per_sample_version,
-    _RE,
     non_count_scale,
-    normalization_asked,
-    held_incompatible_input,
     _COMPARE,
-    single_source_comparison,
-    stated_doubt,
-    _BUILD_WORDS,
-    priors_on_hand,
-    doubt_before_run,
-    per_cell_networks,
-    larger_sample_count,
-    data_unit_label,
-    _data_unit_swap,
-    expression_without_networks,
-    expression_gone,
-    scorpion_input_broken,
     latest_words,
 )
 
-def apply_rules(task: str, raw: dict) -> LeanDecision:
-    """The model's handling with the contracts' rules applied (R0-R9 in the module docstring)."""
-    from ..prior_request import _HUMAN_WORDS, _NON_HUMAN, sponge_blockers
-    from ..workflow_conditions import conditions_for
+def apply_rules(task: str, raw: dict, *, off: frozenset[str] | None = None, known: dict | None = None) -> LeanDecision:
+    """The model's handling with the contracts' rules applied, in `rules.RULES` order (the rules are described in
+    this module's docstring; phase 5, 2026-12-01: a registry, each rule left out when NETZOO_LEAN_RULES_OFF or `off`
+    names it, for ablation)."""
+    from .rules import RuleState, run_rules, stated_settings
 
-    steps = list(dict.fromkeys(SYSTEM_NAME.get(name, name) for name in raw.get("steps") or []))
-    kind, question, reply, rules = raw.get("decision", "ASK"), raw.get("question", ""), raw.get("reply", ""), []
-
-    ordered = sorted(steps, key=lambda name: name not in prep_steps())  # R0 (sorted is stable)
-    if ordered != steps:
-        steps = ordered
-        rules.append("R0: preparation steps run first")
-
-    swapped = _data_unit_swap(task, steps)  # R12
-    if swapped != steps:
-        rules.append(f"R12: the request's data unit is {data_unit_label(task)}, so {steps} became {swapped}")
-        steps = swapped
-
-    if steps and steps[0] == "PORCUPINE" and expression_without_networks(task):  # R4, first step
-        from ..routing.data_unit import data_unit_of
-
-        builder = "SCORPION" if data_unit_of(task) == "single_cells" else "LIONESS-PANDA"
-        steps = [builder, *steps]
-        rules.append(f"R4: PORCUPINE reads sample-specific networks and the request has expression, so {builder} first")
-
-    for index, name in enumerate(steps):  # R4
-        if name == "PORCUPINE" and index > 0:
-            before = steps[index - 1]
-            spec = (_specs().get(before) or {}).get("output_capability") or {}
-            if "run_porcupine" not in (spec.get("handoff_targets") or []) and (swap := _per_sample_version(before)):
-                steps[index - 1] = swap
-                rules.append(f"R4: PORCUPINE reads per-sample networks, so {before} became {swap}")
-
-    if (kind == "ASK" and steps and not _found(latest_words(task), raw.get("unsure_quote", ""))
-            and not stated_doubt(task)):  # R1
-        kind, question = "DO", ""
-        rules.append("R1: no doubt stated by the user, so no question")
-
-    if kind == "DO" and (per_cell := per_cell_networks(task)):  # R11 (before R2/R3's questions: A173)
-        kind, question = "DECLINE", ""
-        reply = (f'"{per_cell}": SCORPION builds one network per group of cells (at least min_cells of them), never one '
-                 "per cell, and no other workflow in scope builds networks for single cells.")
-        rules.append(f"R11: one network per cell ({per_cell})")
-
-    if kind == "DO" and (gone := expression_gone(task)) and any(
-            name in steps for name in ("PANDA", "LIONESS-PANDA", "SCORPION", "NORMALIZE-EXPRESSION")):  # R13
-        kind, question = "DECLINE", ""
-        reply = (f'Every network workflow in scope reads a gene-by-sample (or gene-by-cell) expression matrix, none of them '
-                 f'makes one, and the request says "{gone}".')
-        rules.append(f"R13: the expression data are stated gone ({gone})")
-
-    if kind == "DO" and "SCORPION" in steps and (broken := scorpion_input_broken(task)):  # R14
-        kind, question = "DECLINE", ""
-        reply = broken[1]
-        rules.append(f"R14: SCORPION input condition ({broken[0]})")
-
-    count = raw.get("sample_count")
-    if (kind == "DO" and isinstance(count, int) and _found(task, raw.get("sample_count_quote", ""))
-            and _stated(task, count)):  # R2: the words and the number itself are in the request
-        for name in steps:
-            limits = conditions_for(name)
-            if limits and limits.min_samples and count < limits.min_samples:
-                if stated_doubt(task):  # 2026-11-22: the user doubts the count, so it is asked, not refused
-                    kind = "ASK"
-                    question = reply = (f"{name} needs at least {limits.min_samples} samples. How many usable "
-                                        "samples do you have?")
-                    rules.append(f"R2: {name} minimum {limits.min_samples}, count {count} doubted by the user")
-                    break
-                if other := larger_sample_count(task, limits.min_samples):  # 2026-11-30, repair 1.2: counter-evidence
-                    kind = "ASK"  # "five patients ... three biopsies each, 15 samples in all": which number is it?
-                    question = reply = (f'{name} needs at least {limits.min_samples} samples. The request says '
-                                        f'"{raw.get("sample_count_quote", "")}" and "{other}": how many samples go '
-                                        f"into {name}?")
-                    rules.append(f"R2: {name} minimum {limits.min_samples}, counts {count} and \"{other}\" both stated")
-                    break
-                kind, question = "DECLINE", ""
-                reply = f"{name} needs at least {limits.min_samples} samples; the request has {count}."
-                rules.append(f"R2: {name} minimum {limits.min_samples} samples, request states {count}")
-                break
-
-    if kind == "DO" and "SPONGE-PRIORS" in steps and len(steps) > 1 and priors_on_hand(task):
-        from ..prior_request import prior_requested  # 2026-11-22 (L046): the user has priors and asked to build none
-
-        if not prior_requested(task) and not _BUILD_WORDS.search(task):
-            steps = [name for name in steps if name != "SPONGE-PRIORS"]
-            rules.append("R3: SPONGE not asked for and the request has its own priors, so the step was dropped")
-    if kind == "DO" and "SPONGE-PRIORS" in steps:  # R3
-        blockers = sponge_blockers(task)  # an unstated organism is asked about, priors-only too (2026-11-23)
-        human, organism_question = _HUMAN_WORDS.search(task), ""
-        if (non_human := _NON_HUMAN.search(task)) and human:  # 2026-11-30, repair 1.2: both named ("a human cohort;
-            # a mouse pilot was done earlier"): the organism is asked, never refused on one of the words
-            organism_question = (f'SPONGE builds human priors only. The request names "{human.group(0)}" and '
-                                 f'"{non_human.group(0)}": which organism are the samples for these priors from?')
-            non_human = None
-        if non_human:
-            blockers.append(f"SPONGE builds human priors only (hg38, hg19 or T2T-CHM13); the request names "
-                            f"{non_human.group(0)}")
-        stops = [b for b in blockers if "say which one" not in b and "say whether they are human" not in b]
-        from ..prior_request import prior_requested
-
-        if stops and non_human and not prior_requested(task) and not _BUILD_WORDS.search(task) \
-                and not priors_on_hand(task) and len(steps) > 1:  # 2026-11-23 (A064): can't build, may have them
-            organism = non_human.group(0)
-            kind = "ASK"
-            question = reply = (f"SPONGE builds human priors only, so it cannot make {organism} priors. Do you have "
-                                f"{organism} motif and PPI prior files?")
-            rules.append("R3: non-human data and no priors stated, so asked for the user's own priors")
-            stops = []
-            blockers = []
-        if stops:
-            kind, question, reply = "DECLINE", "", stops[0]
-            rules.append("R3: SPONGE limit stated in the request")
-        elif organism_question:
-            kind, question, reply = "ASK", organism_question, organism_question
-            rules.append("R3: both a human and a non-human organism named, so the organism is asked")
-        elif blockers:
-            kind, question, reply = "ASK", blockers[0], blockers[0]
-            rules.append("R3: SPONGE needs an answer first")
-
-    stated = [item for item in raw.get("settings") or [] if _found(task, item.get("quote", ""))]
-    if kind == "DO":  # R5
-        for item in stated:
-            workflow = item["setting"].split(".", 1)[0]
-            limits = conditions_for(workflow) if workflow in steps else None
-            if limits is None:
-                continue
-            from ..workflow_conditions import UNCLEAR_CHOICE, StatedSetting, setting_issue
-
-            issue = setting_issue(limits, StatedSetting(name=item["setting"], quote=item["quote"],
-                                                        value=item.get("value", "")))
-            value = (item.get("value") or "").strip()
-            if issue and issue.endswith(UNCLEAR_CHOICE) and value and _RE.search(
-                    rf"(?<![A-Za-z]){_RE.escape(value)}(?![A-Za-z])", task, _RE.I):
-                # 2026-11-22 (D002): the request names the value itself ("Kendall's tau") and it is not an allowed
-                # choice: a refusal with the contract's list, not a question about what was meant.
-                kind, question = "DECLINE", ""
-                reply = f'{issue.split(";")[0]}; the request asks for "{value}".'
-                rules.append(f"R5: {item['setting']} value {value} named and not allowed by the contract")
-                break
-            if issue and issue.endswith(UNCLEAR_CHOICE):
-                kind, question, reply = "ASK", issue + ".", issue + "."
-                rules.append(f"R5: {item['setting']} value unclear")
-                break
-            if issue and (_found(task, item.get("value", "")) or _stated_value(task, item.get("value", ""))):
-                kind, question, reply = "DECLINE", "", issue + "."
-                rules.append(f"R5: {item['setting']} not allowed by the contract")
-                break
-
-    if kind == "DO" and "NORMALIZE-EXPRESSION" in steps and (scale := non_count_scale(task)):  # R8
-        if normalization_asked(task):
-            kind, question = "DECLINE", ""
-            reply = (f"NetZoo's normalizations (SNAIL, RLE, TMM, quantile, FPKM) take raw read counts only; the "
-                     f"request states \"{scale}\" and no raw counts. With the raw count matrix, they can run.")
-            rules.append(f"R8: SNAIL needs raw counts, request states {scale}")
-        else:  # the model added SNAIL on its own to expression that is not counts (F085: TPM, log, batch-corrected)
-            steps = [name for name in steps if name != "NORMALIZE-EXPRESSION"]
-            rules.append(f"R8: SNAIL not asked for and needs raw counts ({scale}), so the step was dropped")
-
-    if kind == "DO" and "DIMENSION-REDUCTION" in steps:  # R19 (2026-11-30): one plan runs one method
-        from ..dimred_request import methods_named
-
-        if len(named := methods_named(task)) > 1:
-            from ..data.dimension_reduction import METHOD_LABELS as DIMRED_LABELS
-
-            kind = "ASK"
-            question = reply = ("One plan runs one method: which should run first -- "
-                                + " or ".join(DIMRED_LABELS[method] for method in named)
-                                + "? The others can follow on the same table.")
-            rules.append(f"R19: several dimension-reduction methods named ({', '.join(named)})")
-
-    if kind == "DO" and "SCORPION" in steps and (single := single_source_comparison(task)) and stated_doubt(task):
-        kind = "ASK"  # R9 under the user's own doubt (L111 "might be a single donor, but I'm not sure"): asked
-        question = reply = ("A SCORPION comparison needs at least two built networks on each side. How many donors "
-                            "(or other replicates) does each side have?")
-        rules.append(f"R9: one network per side ({single}) doubted by the user")
-    if kind == "DO" and "SCORPION" in steps and (single := single_source_comparison(task)):  # R9
-        kind, question = "DECLINE", ""
-        reply = (f"A SCORPION comparison needs at least two built networks on each side; with \"{single}\" and no "
-                 "replicate column, each side gives one network. A replicate column such as the donor, with two or "
-                 "more per side, makes the comparison possible.")
-        rules.append(f"R9: SCORPION comparison with one network per side ({single})")
-
-    if kind == "DO" and steps and steps[0] not in prep_steps():  # R10: the first step reads the user's input
-        label, quote = held_incompatible_input(task, steps[0])
-        if label:
-            kind, question = "DECLINE", ""
-            reply = f'{steps[0]} does not take {label} as input, and the request has "{quote}".'
-            rules.append(f"R10: {steps[0]} input {label} is incompatible ({quote})")
-
-    if (kind in ("DO", "EXPLAIN") and steps or kind == "DECLINE" and not rules and raw.get("decision") == "DECLINE") \
-            and (doubt := doubt_before_run(task)):  # R1 the other way (a model refusal too: A120), after the contract rules
-        # (their own question, e.g. R9's donors per side, is more specific)
-        kind, question = "ASK", f'You wrote that you are not sure: "{doubt}". Which is it? Nothing runs until then.'
-        reply = question
-        rules.append("R1: the user's own doubt about this run, so a question first")
-
-    decline_quote = ""
-    if kind == "DO" and raw.get("wanted") is not None:  # R6
-        from ..interpretation.reason_layers import UNMATCHED_RESULT
-
-        givers = {key: given for key, _, given in _menu(scope())}
-        for item in raw["wanted"]:
-            quote, key = item.get("quote", ""), item.get("kind")
-            if item.get("role") != "result" or not _found(task, quote) or key not in givers or givers[key]:
-                continue  # "none" (and a key from another version of the list) is no evidence either way
-            if scope() == "six" and _NAMED_IN_SCOPE.search(quote):
-                continue  # "run PANDA", "SPONGE run please": the reader cannot know what a name gives; the named step does
-            if _own_phrase(quote, steps) or _group_difference_without_groups(key, quote, steps):
-                continue  # PORCUPINE's "pathways that vary across patients" read as a group difference (L024)
-            if _same_kind_given(key, steps) and not _names_outside_method(task):
-                continue  # OTTER's "fitted so that it agrees with the PPI" read for PANDA's network (B013): same typed result
-            kind, question, decline_quote = "DECLINE", "", quote
-            reply = f'"{quote}" -- {UNMATCHED_RESULT}'
-            rules.append(f"R6: {item.get('kind')} is given by no workflow in scope ({scope()})")
-            break
-
+    state = run_rules(RuleState(
+        task=task, raw=raw, steps=list(dict.fromkeys(SYSTEM_NAME.get(name, name) for name in raw.get("steps") or [])),
+        kind=raw.get("decision", "ASK"), question=raw.get("question", ""), reply=raw.get("reply", ""),
+        known=dict(known or {})), off)
+    kind, steps = state.kind, state.steps
     if kind == "DO" and not steps:
         kind = "ASK"  # nothing to run: ask what is wanted
-    notes = plan_notes(task, steps, stated, raw) if kind == "DO" else []
-    return LeanDecision(kind=kind, steps=steps if kind != "DECLINE" else [], question=question, reply=reply,
-                        rules=rules, notes=notes, decline_quote=decline_quote)
+    notes = plan_notes(task, steps, stated_settings(state), raw) if kind == "DO" else []
+    notes += [f"Organism: human{rule.split('organism human', 1)[1]}." for rule in state.rules  # phase 7.5: its source
+              if kind == "DO" and rule.startswith("R3: organism human, as you stated")]
+    return LeanDecision(kind=kind, steps=steps if kind != "DECLINE" else [], question=state.question,
+                        reply=state.reply, rules=state.rules, notes=notes, decline_quote=state.decline_quote,
+                        partial_quote=state.partial_quote if kind == "DO" else "")
 
 
 def plan_notes(task: str, steps: list[str], stated: list[dict], raw: dict) -> list[str]:
@@ -657,7 +449,7 @@ def plan_notes(task: str, steps: list[str], stated: list[dict], raw: dict) -> li
             continue
         if name == "DIMENSION-REDUCTION":  # 2026-11-30: what code read from the words, and every default used
             from ..data.dimension_reduction import METHOD_LABELS as DIMRED_LABELS
-            from ..dimred_request import methods_named, read_settings
+            from ..dimred_request import color_line, methods_named, read_settings
 
             named, read = methods_named(task), read_settings(task)
             method = named[0] if len(named) == 1 else "pca"
@@ -672,6 +464,8 @@ def plan_notes(task: str, steps: list[str], stated: list[dict], raw: dict) -> li
             for field, default in shown.items():
                 parts.append(f"{field} = {read[field]} (from your request)" if field in read else
                              f"{field} = {default} (default)")
+            if line := color_line(task):  # 2026-12-06: the columns to colour by, their type and the metadata table
+                parts.append(line)
             notes.append("DIMENSION-REDUCTION: " + "; ".join(parts))
             continue
         if name == "NORMALIZE-EXPRESSION":
@@ -758,25 +552,38 @@ def _explain_context(steps: tuple[str, ...], card: bool) -> str:
     return "\n\n---\n\n".join(([_scope_card()] if card else []) + parts)
 
 
-def _call(client, record: list, usage_extra: bool, **request):
-    """One chat completion, its usage appended to `record`."""
+def _call(client, record: list, usage_extra: bool, label: str = "asking the model", **request):
+    """One chat completion, its usage appended to `record`.
+
+    `label` says what the call is for while it runs (activity `llm.started` / `llm.returned`, shown live by the
+    terminal and the window); the accounted call is still recorded once, as `llm.completed`, by the caller."""
     import time
 
+    from ..activity import report
+
     started = time.time()
-    response = client.chat.completions.create(**request, **(
-        {"extra_body": {"usage": {"include": True}}} if usage_extra else {}))
+    report("llm.started", {"role": "lean", "model": request["model"], "label": label})
+    try:
+        response = client.chat.completions.create(**request, **(
+            {"extra_body": {"usage": {"include": True}}} if usage_extra else {}))
+    except Exception as error:
+        report("llm.returned", {"label": label, "duration_ms": int((time.time() - started) * 1000),
+                                "error": f"{type(error).__name__}"})
+        raise
     usage = response.usage
     cost = getattr(usage, "cost", None) or (getattr(usage, "model_extra", None) or {}).get("cost") or 0
     record.append({"model": request["model"], "input_tokens": getattr(usage, "prompt_tokens", 0) or 0,
                    "output_tokens": getattr(usage, "completion_tokens", 0) or 0, "cost_usd": float(cost),
                    "duration_ms": int((time.time() - started) * 1000)})
+    report("llm.returned", {"label": label, "duration_ms": record[-1]["duration_ms"],
+                            "tokens": record[-1]["input_tokens"] + record[-1]["output_tokens"]})
     return response
 
 
 def _explain(task: str, steps: list[str], client, model: str, max_tokens: int = 1200,
              record: list | None = None, usage_extra: bool = True) -> tuple[str, float]:
     record = [] if record is None else record
-    response = _call(client, record, usage_extra,
+    response = _call(client, record, usage_extra, label="writing the explanation",
         model=model, temperature=0, max_tokens=max_tokens,
         messages=[{"role": "system", "content": (
             "Answer the researcher's question using only the workflow descriptions below. Name the workflows the "
@@ -794,7 +601,6 @@ def carried_normalization(task: str, steps: list[str], asked_steps) -> list[str]
     offered to run as is or to "Normalize first". The step is put back when the new plan builds networks from expression
     (PANDA or LIONESS-PANDA first) and the request calls the expression nothing but counts (R8's `non_count_scale`).
     Preparation that depends on what the user has (SPONGE: priors) is not carried; the reply may settle it."""
-    from .request_facts import non_count_scale
 
     norm = "NORMALIZE-EXPRESSION"
     networks = [name for name in steps if name not in prep_steps()]
@@ -806,21 +612,30 @@ def carried_normalization(task: str, steps: list[str], asked_steps) -> list[str]
 
 def decide(task: str, client, model: str = "openai/gpt-4o-mini", max_tokens: int = 1200, *,
            usage_extra: bool = True, plan_details: bool = True,
-           asked_steps: list[str] | tuple[str, ...] = ()) -> tuple[LeanDecision, dict, float]:
+           asked_steps: list[str] | tuple[str, ...] = (), brief: str = "",
+           known: dict | None = None) -> tuple[LeanDecision, dict, float]:
     """One model call (temperature 0) and the rules. Returns the decision, the raw form and the calls' cost.
     `max_tokens`: reasoning models spend output tokens before the answer (free models: 6000, as bootstrap gives).
     `usage_extra`: ask for the cost in the usage block (OpenRouter's `usage.include`; other providers may refuse it).
     `plan_details`: append the plan notes to a DO's reply (the app shows them under its own plan instead).
-    `asked_steps`: the plan of the question this follow-up answers (R17, `carried_normalization`)."""
+    `asked_steps`: the plan of the question this follow-up answers (R17, `carried_normalization`).
+    `brief`: the conversation brief (`lean.brief`, phase 7.1), its own context message before the user's words; the
+    blind reading (R6) never sees it."""
     from concurrent.futures import ThreadPoolExecutor
+    from contextvars import copy_context
 
     calls: list[dict] = []
     read_calls: list[dict] = []
     with ThreadPoolExecutor(max_workers=2) as pool:  # R6's blind reading runs beside the form, never sees it
-        form = pool.submit(_call, client, calls, usage_extra, model=model, temperature=0, max_tokens=max_tokens,
+        # Each call runs in a copy of this context, so its live events reach the running step (activity.py).
+        form = pool.submit(copy_context().run, _call, client, calls, usage_extra,
+                           label="deciding which workflow fits", model=model, temperature=0, max_tokens=max_tokens,
                            response_format=response_format(),
-                           messages=[{"role": "system", "content": instructions()}, {"role": "user", "content": task}])
-        reading = pool.submit(_call, client, read_calls, usage_extra, model=model, temperature=0,
+                           messages=[{"role": "system", "content": instructions()},
+                                     *([{"role": "system", "content": brief}] if brief else []),
+                                     {"role": "user", "content": task}])
+        reading = pool.submit(copy_context().run, _call, client, read_calls, usage_extra,
+                              label="reading what you want to get", model=model, temperature=0,
                               max_tokens=max_tokens, response_format=wanted_format(),
                               messages=[{"role": "system", "content": wanted_instructions()},
                                         {"role": "user", "content": task}]) if result_check() else None
@@ -830,11 +645,15 @@ def decide(task: str, client, model: str = "openai/gpt-4o-mini", max_tokens: int
     if read is not None:
         raw["wanted"] = json.loads(read.choices[0].message.content).get("items", [])
     calls += read_calls
-    decided = apply_rules(task, raw)
-    if decided.kind == "DO" and (carried := carried_normalization(task, decided.steps, asked_steps)) != decided.steps:
+    from .rules import off_rules
+
+    off = off_rules()
+    decided = apply_rules(task, raw, off=off, known=known)
+    if decided.kind == "DO" and "R17" not in off and (
+            carried := carried_normalization(task, decided.steps, asked_steps)) != decided.steps:
         decided.steps = carried  # R17
         decided.rules.append("R17: the plan the answered question showed normalizes first; the reply does not change that")
-    if decided.kind == "DO":  # R15 (flag off by default): conditions the contracts need, unstated in the request
+    if decided.kind == "DO" and "R15" not in off:  # R15: conditions the contracts need, unstated in the request
         from .required_conditions import check, enabled
 
         if enabled():

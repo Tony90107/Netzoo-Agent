@@ -10,8 +10,7 @@ import re
 
 from workflow_registry import ACTION_DEFINITIONS, RUN_ACTIONS, SINGLE_CELL_ACTIONS
 
-__all__ = ["LIONESS_FAMILY", "bare_lioness", "UNREGISTERED", "method_names", "named_workflows", "registered_workflows",
-           "setting_meanings", "setting_names", "workflows_in"]
+__all__ = ["LIONESS_FAMILY", "bare_lioness", "UNREGISTERED", "method_names", "named_workflows", "registered_workflows", "setting_names", "workflows_in"]
 
 LIONESS_FAMILY = "LIONESS"
 """A named method that stands for every registered LIONESS-X workflow."""
@@ -63,15 +62,6 @@ def workflows_in(words: str) -> list[str]:
 def setting_names(single_cell: bool = True) -> tuple[str, ...]:
     """Every setting a request can give, as WORKFLOW.control (`single_cell` False: without SCORPION's, 2026-11-08)."""
     return tuple(f"{workflow}.{control.name}" for workflow, action in sorted(registered_workflows().items())
-                 if single_cell or action not in SINGLE_CELL_ACTIONS
-                 for control in ACTION_DEFINITIONS[action].controls)
-
-
-def setting_meanings(single_cell: bool = True) -> tuple[str, ...]:
-    """Each setting as WORKFLOW.control: what the registry says it does (m1a N11: "an L1 sparsity penalty" was
-    typed OTTER.lam, the co-expression-versus-PPI weight, when the schema showed only the name)."""
-    return tuple(f"{workflow}.{control.name}: {control.description}"
-                 for workflow, action in sorted(registered_workflows().items())
                  if single_cell or action not in SINGLE_CELL_ACTIONS
                  for control in ACTION_DEFINITIONS[action].controls)
 

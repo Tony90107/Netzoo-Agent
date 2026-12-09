@@ -56,7 +56,8 @@ def inspect_porcupine_inputs_impl(
         f"- sample-specific network: {network_path}",
         f"- pathways: {gmt_path}",
         "  required network format: header tf/regulator, gene/target, [prior], <one column per sample>;"
-        " rows are unique regulator->target edges (edges x samples)",
+        " rows are unique regulator->target edges (edges x samples); values are each edge's weight in each"
+        " sample, not per-node summaries (indegree, outdegree) and not 0/1",
         "  required pathway format: GMT (pathway name, description, gene IDs; tab separated)",
     ]
     network = scan_sample_network(network_path)

@@ -75,14 +75,15 @@ it("preserves the live Log filter through output previews and clears the return 
 it("remembers focus view and makes the live inspector an explicit choice", async () => {
   const main = await ready();
   expect(screen.getByRole("complementary", { name: "Current session inspector" })).toBeTruthy();
-  fireEvent.change(main.getByLabelText("Workspace layout"), { target: { value: "focus" } });
+  fireEvent.click(main.getByRole("button", { name: "Show inspector" }));
   expect(screen.queryByRole("complementary", { name: "Current session inspector" })).toBeNull();
   expect(localStorage.getItem("netzoo.layout.view")).toBe("focus");
   cleanup();
   await ready();
-  expect((screen.getByLabelText("Workspace layout") as HTMLSelectElement).value).toBe("focus");
-  fireEvent.change(screen.getByLabelText("Workspace layout"), { target: { value: "inspector" } });
+  expect(screen.getByRole("button", { name: "Show inspector" }).getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: "Show inspector" }));
   expect(screen.getByRole("complementary", { name: "Current session inspector" })).toBeTruthy();
+  expect(localStorage.getItem("netzoo.layout.view")).toBe("inspector");
 });
 
 it("retires the session it leaves, which stays resumable from its checkpoint", async () => {
@@ -101,3 +102,31 @@ it("retires the session it leaves, which stays resumable from its checkpoint", a
   }
 });
 
+
+it("switches views and the inspector from the keyboard", async () => {
+  // jsdom is not a Mac, so the command key is Ctrl and ⌘ (the Windows key) does nothing.
+  const main = await ready();
+  fireEvent.keyDown(window, { key: "3", metaKey: true });
+  expect(main.getByRole("button", { name: "Activity" }).getAttribute("aria-pressed")).toBe("false");
+  fireEvent.keyDown(window, { key: "3", ctrlKey: true });
+  expect(main.getByRole("button", { name: "Activity" }).getAttribute("aria-pressed")).toBe("true");
+  expect(main.getByRole("button", { name: "Activity" }).getAttribute("title")).toContain("Ctrl+3");
+  fireEvent.keyDown(window, { key: "1", ctrlKey: true });
+  expect(main.getByRole("button", { name: "Conversation" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("complementary", { name: "Current session inspector" })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "\\", ctrlKey: true });
+  expect(screen.queryByRole("complementary", { name: "Current session inspector" })).toBeNull();
+});
+
+it("runs toolbar actions from the command palette", async () => {
+  const main = await ready();
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole("combobox", { name: "Type a command or session name" });
+  fireEvent.change(input, { target: { value: "outputs" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  expect(main.getByRole("button", { name: "Outputs" }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.keyDown(window, { key: "K", ctrlKey: true });
+  fireEvent.keyDown(await screen.findByRole("combobox", { name: "Type a command or session name" }), { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+});

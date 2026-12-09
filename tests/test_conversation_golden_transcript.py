@@ -39,7 +39,6 @@ from test_cli_lifecycle import (  # noqa: E402
     _condor_missing_output_plan,
     _fake_cli_runtime,
     _guidance_result,
-    _preference_confirmation_plan,
     _workflow_result,
 )
 
@@ -201,14 +200,6 @@ def _scenario_custom_bundle_wizard():
     )
 
 
-def _scenario_preference_confirmation_declined():
-    return dict(
-        answers=["n", "exit"],
-        invoke_error=RuntimeError("captured continuation"),
-        pending_plan=_preference_confirmation_plan(),
-    )
-
-
 def _scenario_interactive_failure_continues():
     return dict(
         answers=["first request", "exit"],
@@ -242,7 +233,6 @@ SCENARIOS = {
     "path_clarification": _scenario_path_clarification,
     "bundle_selection": _scenario_bundle_selection,
     "custom_bundle_wizard": _scenario_custom_bundle_wizard,
-    "preference_confirmation_declined": _scenario_preference_confirmation_declined,
     "interactive_failure_continues": _scenario_interactive_failure_continues,
     "one_shot_failure": _scenario_one_shot_failure,
     "one_shot_interrupt": _scenario_one_shot_interrupt,

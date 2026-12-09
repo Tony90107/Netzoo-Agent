@@ -105,28 +105,6 @@ def _matrix_only(steps: list[str], file_gaps: list[str]) -> bool:
         "NORMALIZE-EXPRESSION"}
 
 
-def _cells_labelled(table: Path) -> bool:
-    """A sparse table is a cells matrix when a table beside it lists its columns as cells (a cell metadata table).
-    With no prior to check gene IDs against, sparsity alone cannot tell genes x cells from samples x genes: a
-    mutation-count table (data/blind-neutral/case-8/mut.ucec.csv, 97% zeros, counts up to 9) passed it (2026-11-28)."""
-    import pandas as pd
-
-    try:
-        columns = set(pd.read_csv(table, sep=None, engine="python", nrows=0).columns[1:].astype(str))
-    except Exception:  # noqa: BLE001
-        return False
-    for other in sorted(table.parent.iterdir()):
-        if other == table or not other.is_file() or other.suffix.casefold() not in (".tsv", ".csv", ".txt", ".tab"):
-            continue
-        try:
-            ids = set(pd.read_csv(other, sep=None, engine="python", usecols=[0]).iloc[:, 0].astype(str))
-        except Exception:  # noqa: BLE001
-            continue
-        if columns and len(columns & ids) >= 0.5 * len(columns):
-            return True
-    return False
-
-
 def _matrix_folders(root: Path, steps: list[str], *, inside: bool = False) -> list:
     """One bundle-like record per folder holding exactly one matrix the plan's first step can read (by content)."""
     from types import SimpleNamespace
@@ -148,8 +126,7 @@ def _matrix_folders(root: Path, steps: list[str], *, inside: bool = False) -> li
 
             ten_x = _ten_x_directory(folder)
             matrices = [ten_x] if ten_x else [path for path in sorted(folder.iterdir()) if path.is_file()
-                                              and role in _shape_roles(path) and looks_single_cell(path)
-                                              and _cells_labelled(path)]
+                                              and role in _shape_roles(path) and looks_single_cell(path)]
         else:
             matrices = folder_matrices(folder, raw_counts="NORMALIZE-EXPRESSION" in steps,
                                        min_samples=LIONESS_MIN_SAMPLES if "LIONESS-PANDA" in steps else 0)

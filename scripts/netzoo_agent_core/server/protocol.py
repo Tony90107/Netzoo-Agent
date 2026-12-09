@@ -118,7 +118,6 @@ class ViewPayload(BaseModel):
         "main",
         "clarification",
         "input_confirmation",
-        "preference_confirmation",
         "execution_confirmation",
     ]
     text: str

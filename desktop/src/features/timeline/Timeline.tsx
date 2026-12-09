@@ -11,6 +11,7 @@ import { clockLabel, fullTime, durationLabel } from "./time";
 import { useTimeZone } from "./timeZone";
 import { RunResults } from "./RunResults";
 import { RunDescriptionView } from "./RunDescription";
+import { Icon } from "../../components/Icon";
 
 const SYSTEM_NODES = new Set(["apply_project_policy", "retrieve_memory", "consolidate_memory"]);
 
@@ -92,9 +93,8 @@ export function Timeline({ trace, entries, sessionId, busy, incomplete, onOpenOu
   return (
     <section className="pane">
       <header className="pane__header tl__header">
-        <span>Run activity</span>
-        {onExpand ? <button className="pane__action" type="button" onClick={onExpand}>Expand</button> : null}
-        <div className="tl__tabs" role="group" aria-label="Run activity view">
+        <span className="tl__title">Activity</span>
+        <div className="tl__tabs segmented segmented--small" role="group" aria-label="Run activity view">
           <button
             type="button"
             aria-pressed={tab === "timeline"}
@@ -112,6 +112,7 @@ export function Timeline({ trace, entries, sessionId, busy, incomplete, onOpenOu
             Log
           </button>
         </div>
+        {onExpand ? <button className="icon-btn icon-btn--small" type="button" aria-label="Expand" title="Open in the main view" onClick={onExpand}><Icon name="expand" size={14} /></button> : null}
       </header>
       {incomplete ? <p className="tl__incomplete" role="status">Activity is incomplete: some events are missing, still loading, or the run has no sealed end record. Exports contain only the available snapshot.</p> : null}
       {tab === "results" ? <RunResults trace={trace} onOpenOutput={onOpenOutput} /> : tab === "description" ? <RunDescriptionView trace={trace} entries={entries} onOpenOutput={onOpenOutput} /> : tab === "log" ? (

@@ -10,11 +10,7 @@ from ..contracts import RouterDecision, TaskDecision
 from ..routing import _extract_named_path
 from ..settings import PARAMETER_FIELDS
 from .input_bindings import request_input_bindings
-from .extraction import (
-    _task_path,
-    documentation_library_for_task,
-    extract_preference_proposals,
-)
+from .extraction import _task_path, documentation_library_for_task
 from .outcome_consistency import select_primary_hypothesis
 from .request_parameters import (
     extract_explicit_request_parameters,
@@ -105,13 +101,6 @@ def hydrate_router_decision(
         decision.docs_query = task[:2_000]
     elif decision.action == "web_search":
         decision.web_query = task[:2_000]
-
-    parsed_preferences = extract_preference_proposals(task)
-    if parsed_preferences:
-        existing = {proposal.key for proposal in decision.preference_updates}
-        decision.preference_updates.extend(
-            proposal for proposal in parsed_preferences if proposal.key not in existing
-        )
 
     if decision.action in REQUIRED_INPUTS:
         decision.missing_inputs = [

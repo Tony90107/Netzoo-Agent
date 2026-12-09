@@ -12,7 +12,6 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 import netzoo_agent as legacy_agent  # noqa: E402
 import netzoo_agent_core.cli as cli  # noqa: E402
-import netzoo_agent_core.interaction as interaction  # noqa: E402
 
 
 CLI_EXPORTS = ["parse_args", "main", "export_local_trace", "local_trace_status"]
@@ -21,8 +20,6 @@ INTERACTION_EXPORTS = [
     "parse_clarification_assignments",
     "clarification_continuation",
     "clarification_prompt",
-    "preference_confirmation_prompt",
-    "preference_continuation",
     "initial_next_turn_prompt",
     "build_follow_up_context",
     "build_next_turn_prompt",
@@ -73,26 +70,6 @@ def test_cli_surface_and_legacy_identity_are_preserved():
     assert not hasattr(legacy_agent, "handle_slash_command")
     for name in ("parse_args", "main"):
         assert str(inspect.signature(getattr(cli, name))) == SIGNATURES[name]
-
-
-def test_interaction_facade_preserves_historical_identity():
-    assert interaction.__all__ == INTERACTION_EXPORTS
-    clarification = importlib.import_module("netzoo_agent_core.cli.clarification")
-    follow_up = importlib.import_module("netzoo_agent_core.cli.follow_up")
-    for name in INTERACTION_EXPORTS:
-        owner = clarification if hasattr(clarification, name) else follow_up
-        assert getattr(interaction, name) is getattr(owner, name)
-        assert getattr(legacy_agent, name) is getattr(owner, name)
-
-
-def test_representative_interaction_signatures_are_preserved():
-    for name in (
-        "parse_clarification_assignments",
-        "clarification_prompt",
-        "build_next_turn_prompt",
-        "resolve_next_turn_input",
-    ):
-        assert str(inspect.signature(getattr(interaction, name))) == SIGNATURES[name]
 
 
 def test_cli_main_is_orchestration_sized():

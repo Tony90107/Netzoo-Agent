@@ -68,8 +68,6 @@ def test_a_verified_empty_reading_is_not_replaced_by_the_words():
     assert purpose_from_state({}, "We want to show that the drug causes it.").claim == "causal"
 
 
-
-
 # -- b' (Log 357) -------------------------------------------------------------------------
 
 
@@ -120,21 +118,11 @@ def _without_one_result(monkeypatch):
         if cell.level != "one_result" and key[0] not in {"run_dragon", "run_lioness_dragon"}})
 
 
-
-
-
-
-
-
-
-
 def test_a_cohort_question_keeps_the_one_result_workflows_silent():
     text, card = _recorded("s7", "cand-T1-1", purpose={
         "source": "model", "design": "groups", "design_quote": "x",
         "claims": [["group_difference", "we just want to see whose marrow networks stand out most."]]})
     assert POOLED not in text and "one result for all the samples" not in text
     assert not any("one result for all the samples" in point for point in card.points)
-
-
 
 

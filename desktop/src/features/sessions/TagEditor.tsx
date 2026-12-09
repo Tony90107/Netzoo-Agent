@@ -107,7 +107,7 @@ export function TagEditor({
         className="tagedit__input"
         value={draft}
         maxLength={48}
-        placeholder={current.length ? "Add tag" : target?.placeholder ?? "Add a tag, e.g. pilot or dataset:batch-2"}
+        placeholder={current.length ? "Add tag" : target?.placeholder ?? "Add tag"}
         aria-label={target?.label ?? "Add a tag to this session"}
         title={target?.help ?? "Your own labels for finding and comparing sessions: a label such as pilot, or a field such as "
           + "dataset:batch-2 or hypothesis:dna-damage. A field holds one value per session, and Compare lines "

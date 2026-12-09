@@ -636,28 +636,6 @@ def test_custom_bundle_mode_opens_field_wizard_and_allows_explicit_composition()
                       "ppi_file": "data/study-a/ppi_file.tsv", "mirna_file": "data/study-b/mirna_file.tsv"}
 
 
-def _preference_confirmation_plan() -> WorkflowPlan:
-    return WorkflowPlan(
-        workflow="NO-TOOL",
-        objective="remember preference",
-        decision=TaskDecision(
-            action="no_tool",
-            in_scope=True,
-            should_execute=False,
-            confidence=1.0,
-            reason="test",
-        ).model_dump(),
-        status="needs_confirmation",
-        preference_proposals=[
-            PreferenceProposal(
-                key="reuse_last_inputs",
-                value="true",
-                reason="explicit request",
-            )
-        ],
-    )
-
-
 def test_single_component_absolute_path_resolves_clarification():
     conversation = importlib.import_module("netzoo_agent_core.cli.conversation")
     runtime = _fake_cli_runtime(
@@ -719,49 +697,8 @@ def test_recommended_follow_up_without_path_enables_immediate_menu(monkeypatch):
     assert reader.read.call_args_list[0].kwargs["menu_enabled"] is True
 
 
-def test_slash_command_does_not_confirm_preference():
-    conversation = importlib.import_module("netzoo_agent_core.cli.conversation")
-    runtime = _fake_cli_runtime(
-        invoke_error=AssertionError("graph must not run"),
-        interactive_answers=["/help", "exit"],
-    )
-    runtime.pending_plan = _preference_confirmation_plan()
-
-    assert conversation.run_conversation(
-        SimpleNamespace(task=None, keep_session=False), runtime
-    ) == 0
-    runtime.memory.profile_store.confirm.assert_not_called()
-    runtime.invoke_graph_turn_func.assert_not_called()
 
 
-def test_inline_menu_collapse_does_not_answer_preference_confirmation(monkeypatch):
-    conversation = importlib.import_module("netzoo_agent_core.cli.conversation")
-    reader = Mock()
-    # The inline selector collapses inside TerminalInputReader; conversation
-    # receives only the next submitted line, never a synthetic no answer.
-    reader.read.side_effect = ["exit"]
-    monkeypatch.setattr(conversation, "TerminalInputReader", Mock(return_value=reader))
-    runtime = _fake_cli_runtime(
-        invoke_error=AssertionError("graph must not run"),
-        interactive_answers=(),
-    )
-    runtime.pending_plan = _preference_confirmation_plan()
-    previous = settings.EXECUTE_TOOLS
-    try:
-        configure_runtime(EXECUTE_TOOLS=True)
-
-        assert conversation.run_conversation(
-            SimpleNamespace(task=None, keep_session=False), runtime
-        ) == 0
-
-        assert settings.EXECUTE_TOOLS is True
-        assert reader.read.call_count == 1
-        assert "Save these long-term preferences?" in reader.read.call_args.args[0]
-        runtime.memory.profile_store.confirm.assert_not_called()
-        runtime.invoke_graph_turn_func.assert_not_called()
-        assert runtime.recorder.mock_calls == []
-    finally:
-        configure_runtime(EXECUTE_TOOLS=previous)
 
 
 def test_menu_cancellation_preserves_outcome_prompt_and_mode(monkeypatch):

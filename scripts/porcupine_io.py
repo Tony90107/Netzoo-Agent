@@ -14,6 +14,13 @@ LIONESS-PUMA (``regulator gene prior_weight <sample ...>``):
 
 Gene-gene co-expression tables (``gene1 gene2 ...``) and headerless or NumPy
 LIONESS exports are rejected because they lack TF->gene edge labels.
+
+The values must be edge weights, one per edge in each sample (2026-12-06). Refused, each with its own reason:
+graph files (networkx/igraph GraphML, GML, GEXF, pickles, headerless edge lists), which are not the table;
+an edge list with no weight column or a single one (one network, not one per sample); per-node tables
+(one gene or regulator per row, such as an indegree or outdegree matrix); columns named as network summary
+statistics (indegree, outdegree, betweenness, ...); 0/1 values only (edge presence, no weight); and per-node
+summaries copied onto edges (every edge of a regulator, or of a target, has the same value in every sample).
 The pathway file is a GMT: pathway name, description, gene IDs (tab separated).
 """
 
@@ -30,6 +37,28 @@ REGULATOR_NAMES = frozenset({"tf", "regulator", "reg", "source", "tf_id"})
 TARGET_NAMES = frozenset({"gene", "target", "tar", "target_gene"})
 PRIOR_NAMES = frozenset({"prior", "prior_weight", "motif"})
 COEXPRESSION_NAMES = frozenset({"gene1", "gene2"})
+#: First columns that name one node per row (with a number in the second column: a per-node table).
+NODE_NAMES = REGULATOR_NAMES | TARGET_NAMES | frozenset({"node", "name", "id", "gene_id", "symbol", "gene_symbol"})
+#: Column names of network summary statistics: a value per node (or a whole-network score), never an edge weight
+#: in one sample.
+SUMMARY_COLUMN = re.compile(
+    r"^(?:(?:in|out|total|weighted|w)?[_\- ]?(?:degree|strength)(?:[_\- ]?centrality)?"
+    r"|(?:betweenness|closeness|eigenvector|page[_\- ]?rank|katz|harmonic|hubs?|authority|coreness|clustering"
+    r"|transitivity)(?:[_\- ]?(?:centrality|score|coefficient))?"
+    r"|centrality|targeting[_\- ]?scores?)$",
+    re.IGNORECASE,
+)
+#: Graph files written by networkx or igraph (Python or R). Pickles and R data files are never opened: loading one
+#: runs code from the file.
+GRAPH_SUFFIXES = {
+    ".graphml": "GraphML", ".gml": "GML", ".gexf": "GEXF", ".net": "Pajek", ".pajek": "Pajek",
+    ".gpickle": "pickled graph", ".pickle": "pickled graph", ".pkl": "pickled graph",
+    ".rds": "R data", ".rda": "R data", ".rdata": "R data",
+    ".edgelist": "edge list", ".edges": "edge list", ".ncol": "edge list", ".lgl": "edge list",
+    ".adjlist": "adjacency list", ".dot": "DOT", ".gv": "DOT",
+}
+#: GraphML/GML/GEXF files up to this size are opened with networkx to report their edge attributes.
+GRAPH_READ_LIMIT = 50 * 1024 * 1024
 MIN_SAMPLES = 8
 #: irlba::prcomp_irlba computes 3 components and stops below 4 edges; every target gene kept for R has at least
 #: one usable edge, so 4 genes guarantee 4 edges for a pathway and for every random gene set of that size.
@@ -94,6 +123,103 @@ def _separator(path: Path) -> str:
     return "\t" if "\t" in first else r"\s+"
 
 
+_TABLE_SHAPE = (
+    "PORCUPINE reads one labelled text table: tf (regulator), gene (target), then one edge-weight column per "
+    "sample, one row per regulator->target edge (LIONESS-PANDA, LIONESS-PUMA or SCORPION output)"
+)
+
+
+def _is_number(text: str) -> bool:
+    try:
+        return bool(np.isfinite(float(text)))
+    except ValueError:
+        return False
+
+
+def _graph_edge_attributes(resolved: Path, kind: str) -> str:
+    """What the graph's edges carry, read with networkx when the file is small enough; "" when unknown."""
+    if kind not in {"GraphML", "GML", "GEXF"} or resolved.stat().st_size > GRAPH_READ_LIMIT:
+        return ""
+    try:
+        import networkx as nx
+
+        reader = {"GraphML": nx.read_graphml, "GML": nx.read_gml, "GEXF": nx.read_gexf}[kind]
+        graph = reader(resolved)
+    except Exception:  # noqa: BLE001 - an unreadable graph only loses the detail, never the refusal
+        return ""
+    numeric: dict[str, int] = {}
+    for _, _, attributes in graph.edges(data=True):
+        for name, value in attributes.items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and name not in {"id", "label"}:
+                numeric[name] = numeric.get(name, 0) + 1
+    names = sorted(name for name, count in numeric.items() if count == graph.number_of_edges())
+    edges = graph.number_of_edges()
+    if not edges:
+        return "; the graph has no edges"
+    if not names:
+        return f"; its {edges} edges carry no numeric attribute, so it has no edge weights"
+    stats = [name for name in names if SUMMARY_COLUMN.match(name)]
+    if stats:
+        return (f"; its edges carry {', '.join(stats[:4])}, which are network summary statistics, not "
+                "per-sample edge weights")
+    if len(names) == 1:
+        return f"; its {edges} edges carry one weight ('{names[0]}'), so it is one network, not one per sample"
+    return (f"; its {edges} edges carry {len(names)} numeric attributes ({', '.join(names[:4])}"
+            f"{', ...' if len(names) > 4 else ''}); if each is one sample's weight, export them as that table")
+
+
+def _graph_file_error(resolved: Path, first_line: str) -> str | None:
+    """A networkx/igraph graph file, named by its suffix or its first line; None for a delimited table."""
+    kind = GRAPH_SUFFIXES.get(resolved.suffix.casefold())
+    head = first_line.lstrip("\ufeff").strip()
+    if kind is None and (head.startswith("<?xml") or head.startswith("<graphml") or head.startswith("<gexf")):
+        kind = "GEXF" if "gexf" in head else "GraphML"
+    elif kind is None and re.match(r"^(?:di)?graph\s*\[", head):
+        kind = "GML"
+    elif kind is None and re.match(r"^\*vertices\b", head, re.IGNORECASE):
+        kind = "Pajek"
+    if kind is None:
+        return None
+    if kind in {"pickled graph", "R data"}:
+        return (f"sample_network_file is a {kind} file (networkx or igraph object); it is not opened, because "
+                f"loading it would run code from the file. {_TABLE_SHAPE}.")
+    detail = _graph_edge_attributes(resolved, kind)
+    if kind == "edge list" and sum(_is_number(name) for name in re.split(r"[\s,]+", head)[2:]) <= 2:
+        detail = "; with at most two numbers per edge it holds one network, not one per sample"
+    article = "an" if kind[0] in "AEIOUaeiou" else "a"
+    return f"sample_network_file is {article} {kind} graph file (networkx or igraph export){detail}. {_TABLE_SHAPE}."
+
+
+def _header_error(resolved: Path, separator: str, columns: list[str], lowered: list[str]) -> str:
+    """The reason a header is not ``tf gene <samples>``: a weightless edge list, a per-node table, or no header."""
+    if len(columns) == 2 and lowered[0] in REGULATOR_NAMES and lowered[1] in TARGET_NAMES:
+        return ("sample_network_file has regulator and target columns but no edge-weight column (an edge list "
+                f"without weights, such as a networkx or igraph graph with no weight attribute). {_TABLE_SHAPE}.")
+    if len(columns) >= 2 and _is_number(columns[min(2, len(columns) - 1)]):
+        numbers = sum(_is_number(name) for name in columns[2:])
+        what = (" With at most two numbers per edge, it is one network (such as an aggregate PANDA network or a "
+                "networkx/igraph edge list), not one per sample." if numbers <= 2 else
+                " If its columns are samples, add a header row: tf, gene, then the sample IDs in column order.")
+        return ("sample_network_file has no header row: its first line is data ("
+                + ", ".join(columns[:3]) + f"). {_TABLE_SHAPE}.{what}")
+    if len(columns) >= 2 and lowered[0] in NODE_NAMES and lowered[1] not in REGULATOR_NAMES | TARGET_NAMES:
+        try:
+            with resolved.open("r", encoding="utf-8") as handle:
+                handle.readline()
+                row = handle.readline().rstrip("\r\n")
+        except (OSError, UnicodeDecodeError):
+            row = ""
+        fields = re.split(r"[\s,]+", row.strip())
+        if len(fields) >= 2 and _is_number(fields[1].strip()):
+            return (f"sample_network_file has one identifier per row ('{columns[0]}' then numbers), so each row is "
+                    "a single gene or regulator, not a regulator->target edge: a per-node summary such as indegree, "
+                    f"outdegree or targeting scores per sample, not edge weights. {_TABLE_SHAPE}.")
+    return (
+        "sample_network_file header must start with a regulator column (tf/regulator) and a target "
+        "column (gene/target), followed by one column per sample; got: " + ", ".join(columns[:4])
+    )
+
+
 def _layout(resolved: Path, empty: PorcupineNetwork) -> tuple[str, list[str], str | None, list[str]] | None:
     """Separator, header names, prior column and sample columns -- or None with the error in `empty`."""
     if not resolved.is_file():
@@ -104,6 +230,9 @@ def _layout(resolved: Path, empty: PorcupineNetwork) -> tuple[str, list[str], st
             "sample_network_file must be a labelled text table (tf, gene, sample columns); "
             "binary LIONESS exports carry no regulator/target labels. Re-export LIONESS as .txt/.tsv/.csv."
         )
+        return None
+    if GRAPH_SUFFIXES.get(resolved.suffix.casefold()) in {"pickled graph", "R data"}:
+        empty.errors.append(_graph_file_error(resolved, ""))
         return None
     try:
         separator = _separator(resolved)
@@ -126,13 +255,26 @@ def _layout(resolved: Path, empty: PorcupineNetwork) -> tuple[str, list[str], st
         )
         return None
     if len(columns) < 3 or lowered[0] not in REGULATOR_NAMES or lowered[1] not in TARGET_NAMES:
-        empty.errors.append(
-            "sample_network_file header must start with a regulator column (tf/regulator) and a target "
-            "column (gene/target), followed by one column per sample; got: " + ", ".join(columns[:4])
-        )
+        # A graph file is named only when the header is not the table's: a tf/gene table saved as .net still reads.
+        empty.errors.append(_graph_file_error(resolved, raw_header) or _header_error(resolved, separator, columns, lowered))
         return None
     prior = columns[2] if lowered[2] in PRIOR_NAMES else None
-    return separator, columns, prior, columns[3:] if prior else columns[2:]
+    samples = columns[3:] if prior else columns[2:]
+    stats = [name for name in samples if SUMMARY_COLUMN.match(name)]
+    if stats:
+        empty.errors.append(
+            f"sample_network_file columns {', '.join(stats[:4])} are network summary statistics, not edge weights "
+            f"in one sample each. {_TABLE_SHAPE}."
+        )
+        return None
+    if len(samples) == 1:
+        empty.errors.append(
+            f"sample_network_file has a single value column ('{samples[0]}'), so it holds one network (an "
+            "aggregate network, or a networkx or igraph edge list with one weight), not one network per sample. "
+            f"{_TABLE_SHAPE}; at least {MIN_SAMPLES} samples."
+        )
+        return None
+    return separator, columns, prior, samples
 
 
 def _chunks(resolved: Path, separator: str, columns: list[str], *, nrows: int | None, chunksize: int | None):
@@ -161,6 +303,38 @@ def _check_labels_and_samples(network: PorcupineNetwork, sample_columns: list[st
 
 
 _NON_NUMERIC = "sample_network_file edge weights must all be finite numeric values"
+_BINARY = (
+    "sample_network_file holds only 0 and 1, so it records which edges are present, not edge weights; PORCUPINE "
+    "analyses the edge weights of sample-specific networks (such as LIONESS-PANDA output)"
+)
+
+
+def _copied_node_values(labels: np.ndarray, values: np.ndarray) -> bool:
+    """Every edge sharing a label (regulator or target) has the same value in every sample, and edges vary.
+
+    That is a per-node summary (outdegree, indegree, targeting score) copied onto the node's edges: real edge
+    weights of one regulator differ between its targets. Needs at least two labels with two or more edges.
+    """
+    if values.shape[0] < 4 or not values.size or np.nanmax(values) == np.nanmin(values):
+        return False
+    order = np.argsort(labels, kind="stable")
+    ordered_labels, ordered = labels[order], values[order]
+    same_node = ordered_labels[1:] == ordered_labels[:-1]
+    groups = np.unique(ordered_labels[1:][same_node])
+    if groups.size < 2:
+        return False
+    return bool((ordered[1:][same_node] == ordered[:-1][same_node]).all())
+
+
+def _copied_summary_error(regulators: np.ndarray, targets: np.ndarray, values: np.ndarray) -> str | None:
+    for labels, node, summary in ((regulators, "regulator", "outdegree"), (targets, "target gene", "indegree")):
+        if _copied_node_values(labels, values):
+            return (
+                f"sample_network_file gives every edge of a {node} the same value in each sample, so the values "
+                f"are a per-{node.split()[0]} summary (such as {summary} or a targeting score) copied onto the "
+                "edges, not edge weights; PORCUPINE needs each edge's own weight in each sample"
+            )
+    return None
 
 
 def _read(path: str | Path, *, nrows: int | None, keep_values: bool) -> PorcupineNetwork:
@@ -177,7 +351,7 @@ def _read(path: str | Path, *, nrows: int | None, keep_values: bool) -> Porcupin
         return network
     first_sample = len(columns) - len(sample_columns)
     regulators, targets, blocks = [], [], []
-    finite, constant = True, 0
+    finite, constant, binary, copied = True, 0, True, None
     try:
         reader = _chunks(resolved, separator, columns, nrows=nrows, chunksize=None if keep_values else SCAN_CHUNK_ROWS)
         for chunk in ([reader] if keep_values else reader):
@@ -186,6 +360,9 @@ def _read(path: str | Path, *, nrows: int | None, keep_values: bool) -> Porcupin
             block = chunk.iloc[:, first_sample:]
             values = block.to_numpy(dtype=float)
             finite = finite and bool(np.isfinite(values).all())
+            binary = binary and bool(np.isin(values, (0.0, 1.0)).all())
+            if not blocks and not regulators[1:] and finite:  # the first chunk is enough to see copied values
+                copied = _copied_summary_error(regulators[0].to_numpy(dtype=str), targets[0].to_numpy(dtype=str), values)
             if values.size:
                 constant += int((np.nanmax(values, axis=1) == np.nanmin(values, axis=1)).sum()) if finite else 0
             if keep_values:
@@ -210,6 +387,10 @@ def _read(path: str | Path, *, nrows: int | None, keep_values: bool) -> Porcupin
     _check_labels_and_samples(network, sample_columns)
     if not finite:
         network.errors.append(_NON_NUMERIC)
+    elif network.n_edges and binary:
+        network.errors.append(_BINARY)
+    elif copied:
+        network.errors.append(copied)
     return network
 
 

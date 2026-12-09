@@ -318,6 +318,11 @@ If your client gives a tool call less than 45 seconds, set
   the first result says so. Switch to test mode again if that is where you were.
 - A session left idle for 30 minutes is closed. If it had reached a saved
   state, it can be continued the same way.
+- A client keeps its server for as long as the conversation is open. After 10
+  minutes (`NETZOO_MCP_IDLE_SECONDS`) with no call open and no turn running, the
+  server stops and frees its memory; a small relay keeps the connection, and
+  the next call starts the server again without the client noticing. Sessions
+  then continue from their saved state, as after any restart.
 
 ## 8. Files and paths
 
@@ -338,6 +343,7 @@ one.
 | --- | --- | --- |
 | `NETZOO_MCP_EXECUTE` | `off` | `on` adds `netzoo_execute`, which runs a previewed plan. |
 | `NETZOO_MCP_WAIT_SECONDS` | `45` | How long a tool call waits for a turn before answering that it is still running. |
+| `NETZOO_MCP_IDLE_SECONDS` | `600` | Stop the server after this long with nothing to do; the next call starts it again. `0` keeps it running. |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, ... | as for the other interfaces | The models NetZoo itself uses. The MCP server adds no model of its own. |
 
 ## 10. What the assistant is told

@@ -40,9 +40,14 @@ output_capability:
     table (LIONESS-PANDA/PUMA text output) and a GMT whose genes match the network targets.
     Per pathway it runs a PCA on the edges to the pathway's genes and tests PC1 variance
     against size-matched random gene sets. Aggregate or co-expression networks and
-    expression matrices are not valid inputs.
+    expression matrices are not valid inputs, and neither are per-node summaries
+    (indegree, outdegree, targeting scores) or edges without weights.
 conventions:
   - "Network table: rows are unique regulator-to-target edges, columns are tf/regulator, gene/target, optional prior, then one unique sample ID each; values are finite numbers."
+  - "Values are edge weights, one per edge in each sample."
+  - "Per-node summaries such as indegree, outdegree or targeting scores are not edge weights."
+  - "Networks without edge weights (no weight column, or only 0 and 1) are not valid inputs."
+  - "A graph file or a single weight column is one network, not one network per sample."
   - GMT gene IDs use the same namespace as the network target genes.
   - Require at least 8 samples.
   - With scale_data, edges constant across samples are dropped before PCA.
@@ -56,5 +61,13 @@ input_checks:
     limit: "min_samples"
   - text: "rows are unique regulator-to-target edges"
     scope: file
+  - text: "Values are edge weights, one per edge in each sample."
+    scope: file
+  - text: "Per-node summaries such as indegree, outdegree or targeting scores are not edge weights."
+    scope: request
+    limit: "refuses_input:node_summary"
+  - text: "Networks without edge weights (no weight column, or only 0 and 1) are not valid inputs."
+    scope: request
+    limit: "refuses_input:unweighted_network"
   - text: "GMT gene IDs use the same namespace as the network target genes."
     scope: file

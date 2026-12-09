@@ -132,9 +132,24 @@ def non_count_scale(task: str) -> str:
     Empty when the request states counts or no other scale."""
     if _counts_stated(task):
         return ""
+    from ..log_request import asks_log_output
+
     plain = [part for part in _clauses(task) if not _NEGATION.search(part) and not _DOUBT.search(part)]
     return next((found.group(0).strip() for part in plain
-                 if not _OTHER_DATA.search(part) and (found := _NON_COUNT.search(part))), "")
+                 if not _OTHER_DATA.search(part) and (found := _NON_COUNT.search(part))
+                 and not _asked_output_scale(found.group(0), part, asks_log_output)), "")
+
+
+# 2026-12-06: a clause asking for log values of the result ("put the result on a log scale", "then log2") or naming
+# FPKM as the method to run ("normalize with FPKM") asks for an output; it says nothing about the data the user has.
+_FPKM_METHOD = _RE.compile(r"\b(?:with|using|by|via|run|apply|to)\s+(?:the\s+)?[FR]PKM\b|[FR]PKM[- ]normali[sz]"
+                           r"|(?:用|以|做)\s*[FR]PKM", _RE.I)
+
+
+def _asked_output_scale(scale: str, clause: str, asks_log_output) -> bool:
+    if _RE.search(r"[FR]PKM", scale, _RE.I) and not _RE.search(r"log", scale, _RE.I):
+        return bool(_FPKM_METHOD.search(clause))
+    return bool(_RE.search(r"log|對數", scale, _RE.I)) and asks_log_output(clause)
 
 
 _ASK_NORMALIZE = _RE.compile(r"(?<![A-Za-z0-9])(?:py)?snail(?![A-Za-z0-9])|qsmooth|smooth[- _]?quantile"
@@ -145,13 +160,37 @@ _DONE = _RE.compile(r"\balready\b|\bpreviously\b|已|過", _RE.I)
 def normalization_asked(task: str) -> bool:
     """The request asks for a normalization: SNAIL or smooth quantile named, or "normalize" (or its Chinese word) in a clause that
     does not say it was already done ("already normalized to log2 TPM", or the same in Chinese)."""
-    return any(_ASK_NORMALIZE.search(part) and not _DONE.search(part) for part in _clauses(task))
+    return any(_ASK_NORMALIZE.search(part) and not _DONE.search(part) and not _NOT_ASKED.search(part)
+               for part in _clauses(task))
+
+
+# "Don't normalize", "no need to normalize", "without normalizing" (phase 5, 2026-12-01): not a request for one, so R8
+# drops a normalization step the model added instead of refusing as if one had been asked for.
+_NOT_ASKED = _RE.compile(r"\b(?:don'?t|do\s+not|no\s+need\s+to|without|never|not)\s+(?:\w+\s+){0,2}?"
+                         r"(?:re-?)?normali[sz]", _RE.I)
 
 
 _ARTIFACT_WORDS = {  # what a request calls an input artifact the contracts name in incompatible_input_artifacts
     "coexpression_network": (r"co-?expression\s+(?:networks?|matri(?:x|ces)|tables?|edges?)|共表現(?:網路|矩陣)",
                              "a co-expression network"),
     "mutation_matrix": (r"(?:somatic\s+)?mutation\s+(?:matri(?:x|ces)|tables?|calls)|突變矩陣", "a mutation matrix"),
+    # 2026-12-06 (porcupine.yaml): a value per gene or regulator, not a weight per edge
+    "node_summary": (r"\b(?:in|out)[- ]?degrees?\b|\btargeting[- ]scores?\b|\bnode[- ](?:degrees?|strengths?)\b"
+                     r"|\b(?:degree|betweenness|closeness|eigenvector|page[- ]?rank|hub)[- ](?:centralit(?:y|ies)|"
+                     r"scores?)\b|\bcentralit(?:y|ies)\b|入度|出度|中心性",
+                     "per-node summaries such as indegree, outdegree or targeting scores"),
+    # 2026-12-06 (porcupine.yaml): the negation is the content here ("without edge weights"), see _NEGATED_CONTENT
+    "unweighted_network": (r"\b(?:without|no)\s+(?:edge[- ])?weights?\b|\bunweighted\b|(?<!non-)\bbinary\s+"
+                           r"(?!files?\b|formats?\b|exports?\b)(?:[\w-]+\s+){0,2}?(?:networks?|edges?|adjacenc(?:y|ies))\b"
+                           r"|\bpresent\s+or\s+absent\b|(?:沒有|無)(?:邊)?權重|二元網路",
+                           "networks without edge weights"),
+}
+_NEGATED_CONTENT = frozenset({"unweighted_network"})  # its words carry their own negation
+#: What the workflow takes instead, after R10's refusal (porcupine.yaml conventions), keyed by the refused label.
+REFUSAL_NOTE = {
+    _ARTIFACT_WORDS[name][1]: ("It needs each regulator-to-target edge's weight in each sample, such as LIONESS-PANDA "
+                               "output (one weight column per sample).")
+    for name in ("node_summary", "unweighted_network")
 }
 _ACCEPTED_WORDS = {  # what a request calls an input the contract's input_artifacts accept
     "expression_matrix": r"expression|RNA-?seq|counts?\b|microarray|transcriptom|表現|表達|定序",
@@ -194,18 +233,23 @@ def held_incompatible_input(task: str, workflow: str) -> tuple[str, str]:
 
     spec = (_specs().get(workflow) or {}).get("output_capability") or {}
     plain = [part for part in _clauses(task) if not _NEGATION.search(part)]
+    # The clause naming an accepted input must not also name a refused one; the 2026-12-06 PORCUPINE artifacts count
+    # only for the workflows that refuse them, so other workflows read as before.
+    named = {"coexpression_network", "mutation_matrix", *refused_inputs(workflow)} & set(_ARTIFACT_WORDS)
+    refused_words = "|".join(_ARTIFACT_WORDS[name][0] for name in sorted(named))
     for accepted in spec.get("input_artifacts") or []:  # a usable input is stated too: the other data is background
         words = _ACCEPTED_WORDS.get(accepted)  # ("mutation calls and RNA-seq ... run PANDA on the RNA-seq", review)
-        if words and any(_RE.search(words, part, _RE.I) and not _RE.search(
-                "|".join(w for w, _ in _ARTIFACT_WORDS.values()), part, _RE.I) for part in plain):
+        if words and any(_RE.search(words, part, _RE.I) and not _RE.search(refused_words, part, _RE.I)
+                         for part in plain):
             return "", ""
     for artifact in refused_inputs(workflow):
         if artifact not in _ARTIFACT_WORDS:
             continue
         words, label = _ARTIFACT_WORDS[artifact]
         for part in _clauses(task):
-            if (found := _RE.search(words, part, _RE.I)) and _HAS.search(part) and not _WANTS.search(part) \
-                    and not _NEGATION.search(part):
+            found = _RE.search(words, part, _RE.I)
+            rest = part.replace(found.group(0), " ") if found and artifact in _NEGATED_CONTENT else part
+            if found and _HAS.search(part) and not _WANTS.search(part) and not _NEGATION.search(rest):
                 return label, found.group(0)
     return "", ""
 
@@ -381,6 +425,15 @@ def expression_without_networks(task: str) -> bool:
 
 _GONE = _RE.compile(r"\b(?:deleted|lost|gone|discarded|no longer (?:exists?|available|there)|can'?t be recovered|"
                    r"cannot be recovered|were not (?:kept|saved)|was not (?:kept|saved)|never (?:kept|saved))\b", _RE.I)
+_GONE_NEGATED = _RE.compile(r"(?:\bnot|\bnever|n't)\s+(?:been\s+|really\s+|actually\s+)?$", _RE.I)
+
+
+def _gone_in(clause: str) -> bool:
+    """A word saying the data are gone, not negated right before it ("were not deleted", "haven't lost": phase 5,
+    2026-12-01 -- R13 refused "The expression data were not deleted; run PANDA" as data stated gone)."""
+    return any(not _GONE_NEGATED.search(clause[:found.start()]) for found in _GONE.finditer(clause))
+
+
 _STILL_HAVE = _RE.compile(  # some copy of the data is still there, or was made again
     r"\b(?:copy|copies|backup|back-up|duplicate|mirror|archived|still\s+(?:have|has|got|keep)|"
     r"re-?sequenc\w*|re-?generat\w*|re-?quantif\w*|re-?ran|re-?run)\b|備份|副本|還有一份|重新定序", _RE.I)
@@ -392,7 +445,7 @@ def expression_gone(task: str) -> str:
     """R13 (2026-11-23, A114; every in-scope workflow's required inputs include an expression matrix and none produces
     one): the clause saying the user's expression data no longer exist ("the original expression data were deleted and
     can't be recovered"), when no clause says they still have one. Empty otherwise."""
-    gone = [part.strip() for part in _clauses(task) if _EXPRESSION_WORDS.search(part) and _GONE.search(part)]
+    gone = [part.strip() for part in _clauses(task) if _EXPRESSION_WORDS.search(part) and _gone_in(part)]
     if not gone or _STILL_HAVE.search(task):  # "deleted from the server but I have a local copy" (repair 1.2)
         return ""
     # Any other clause naming expression data (TPM, counts, RNA-seq ...) means some expression is still there: "we

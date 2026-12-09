@@ -380,6 +380,26 @@ def test_a_path_outside_outputs_is_refused_over_http(client):
         assert response.status_code == 403, requested
 
 
+def test_an_output_image_is_served_for_inline_previews(client, monkeypatch, tmp_path):
+    from netzoo_agent_core.server import files
+
+    monkeypatch.setattr(files, "PROJECT_ROOT", tmp_path)
+    (tmp_path / "outputs" / "run").mkdir(parents=True)
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    (tmp_path / "outputs" / "run" / "pca.png").write_bytes(png)
+    (tmp_path / "outputs" / "run" / "table.tsv").write_text("a\tb\n")
+    (tmp_path / "outputs" / "run" / "plot.svg").write_text("<svg/>")
+
+    assert client.get("/v1/files/image?path=outputs/run/pca.png").status_code == 401
+    response = client.get("/v1/files/image", params={"path": "outputs/run/pca.png"}, headers=_auth())
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    assert response.content == png
+    for requested, status in (("outputs/run/table.tsv", 400), ("outputs/run/plot.svg", 400),
+                              ("outputs/run/missing.png", 404), ("../.env", 403)):
+        assert client.get("/v1/files/image", params={"path": requested}, headers=_auth()).status_code == status, requested
+
+
 def test_a_listing_reports_the_path_a_person_can_find(client, monkeypatch):
     """Without a host root the daemon must not invent one."""
     body = client.get("/v1/files", headers=_auth()).json()

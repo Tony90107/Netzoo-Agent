@@ -7,7 +7,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
-from netzoo_agent_core.contracts.capability_check import CapabilityCheck, CheckedRequirement  # noqa: E402
 from netzoo_agent_core.contracts.core_decision import CoreDecision, FactQuestion  # noqa: E402
 from netzoo_agent_core.contracts.task_state import PendingQuestion, TaskFact, TaskState  # noqa: E402
 from netzoo_agent_core.engine.task_updates import bind_answers, opened_goal, unanswered_reply  # noqa: E402
@@ -81,13 +80,6 @@ def test_a_correction_supersedes_the_known_answer():
                      labels={}, value="somatic", answer_quote="somatic", turn=1)
     state, [fact], corrected = bind_answers(_task(facts=[known]), "Sorry, they are germline.")
     assert corrected and [f.status for f in state.facts] == ["superseded", "known"] and fact.value == "germline"
-
-
-def _waiting(task: str) -> CapabilityCheck:
-    return CapabilityCheck(requirements=[CheckedRequirement(
-        quote="Run SAMBAR on brca_variant_matrix.csv", kind="result", status="needs_fact", depends_on="mutation_origin",
-        unknown_quote=task, outcomes={"somatic": ["sambar.subtypes"], "germline": []},
-        delivered_by=["sambar.subtypes"])])
 
 
 def _known(value: str) -> TaskState:

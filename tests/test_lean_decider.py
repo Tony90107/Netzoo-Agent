@@ -387,6 +387,86 @@ def test_r10_an_input_the_contract_refuses():
     assert apply_rules(panda, raw(steps=["PANDA"])).kind == "DO"  # PANDA's contract takes it (coexpression_file)
 
 
+def test_r10_porcupine_refuses_per_node_summaries_and_unweighted_networks():
+    """2026-12-06 (porcupine.yaml): PORCUPINE takes edge weights per sample, not indegree/outdegree or 0/1 edges."""
+    refused = {
+        "I computed each TF's outdegree in every one of my 40 LIONESS networks and have that TF-by-sample table "
+        "plus a Hallmark GMT. Run PORCUPINE.": ("per-node summaries", "outdegree"),
+        "We have per-sample gene indegree scores from LIONESS for 60 tumours and a Reactome GMT. Which pathways "
+        "vary most in regulation across patients?": ("per-node summaries", "indegree"),
+        "I saved per-sample targeting scores for each gene from 45 LIONESS networks, plus a Reactome GMT.":
+            ("per-node summaries", "targeting scores"),
+        "I have binary per-patient networks for 30 patients and a KEGG GMT. Find heterogeneous pathways.":
+            ("without edge weights", "binary per-patient networks"),
+        "Our 25 sample-specific TF-gene networks are stored as networkx graphs without edge weights, and we have a "
+        "Hallmark GMT.": ("without edge weights", "without edge weights"),
+        "我手上有 40 個病人的出度矩陣和 Hallmark GMT，請找病患間異質的路徑。": ("per-node summaries", "出度"),
+    }
+    for task, (label, quote) in refused.items():
+        decided = apply_rules(task, raw(steps=["PORCUPINE"]))
+        assert decided.kind == "DECLINE" and decided.rules[-1].startswith("R10"), (task, decided.rules)
+        assert label in decided.reply and f'"{quote}"' in decided.reply and "edge's weight" in decided.reply
+    kept = [
+        "I have LIONESS-PANDA networks for 40 ovarian tumours, one edge-weight column per tumour, and a Hallmark GMT.",
+        "We computed sample-specific TF-to-gene networks for 50 patients with LIONESS and have a Reactome GMT; run "
+        "PORCUPINE, and later we want to compare TF outdegree between subtypes.",
+        "From my 40 LIONESS networks I want to compute each TF's outdegree per sample, and also run PORCUPINE.",
+        "I have edge weights for 30 per-patient regulatory networks from LIONESS and a KEGG GMT.",
+        "We built weighted sample-specific TF-gene networks for 36 biopsies and saved them as a networkx-exported "
+        "edge table with one column per biopsy. Run PORCUPINE with a Hallmark GMT.",
+        "My LIONESS output is a binary file, so please convert it; I have 40 tumours and a Hallmark GMT.",
+    ]
+    for task in kept:
+        assert not any(r.startswith("R10") for r in apply_rules(task, raw(steps=["PORCUPINE"])).rules), task
+    # other workflows read as before: an outdegree clause does not hide PANDA's accepted expression input
+    panda = "I have mutation calls and RNA-seq expression with outdegree notes. Run PANDA on the RNA-seq."
+    assert not any(r.startswith("R10") for r in apply_rules(panda, raw(steps=["PANDA"])).rules)
+
+
+def _wanted(*items):
+    from netzoo_agent_core.lean import _menu, scope
+
+    keys = {text: key for key, text, _ in _menu(scope())}
+    return [{"quote": quote, "role": "result", "kind": keys[text]} for quote, text in items]
+
+
+def test_r20_plans_the_part_a_step_gives_and_names_the_rest():
+    """DO + partial (user 2026-10-23; live C3 2026-12-06): outdegree per sample is given by no workflow here,
+    PORCUPINE's heterogeneous pathways are; the plan keeps PORCUPINE and names the outdegree part as not done."""
+    task = ("From my 40 LIONESS networks I want to compute each TF's outdegree per sample, and also run PORCUPINE "
+            "with a Hallmark GMT to find heterogeneous pathways.")
+    wanted = _wanted(("compute each TF's outdegree per sample", "Each regulator's out-degree and each gene's in-degree."),
+                     ("find heterogeneous pathways", next(text for _, text, given in __import__(
+                         "netzoo_agent_core.lean", fromlist=["_menu"])._menu("six") if "PORCUPINE" in given
+                         and text.startswith("Pathways whose TF-to-gene regulation varies"))))
+    # the model's DO, and the model's own refusal of exactly that part, become the same partial plan
+    for form in (raw(steps=["PORCUPINE"], wanted=wanted, sample_count=40, sample_count_quote="40 LIONESS networks"),
+                 raw(steps=["PORCUPINE"], wanted=wanted, decision="DECLINE",
+                     decline_quote="compute each TF's outdegree per sample", sample_count=40,
+                     sample_count_quote="40 LIONESS networks")):
+        decided = apply_rules(task, form)
+        assert decided.kind == "DO" and decided.steps == ["PORCUPINE"], decided.rules
+        assert decided.partial_quote == "compute each TF's outdegree per sample"
+        assert decided.rules[0].startswith("R20: partial") and not any(r.startswith("R6") for r in decided.rules)
+        assert 'Not done: "compute each TF\'s outdegree per sample"' in decided.reply
+    # a refusal that kept no steps: the one workflow giving the other result is planned (live C3, second run)
+    empty = raw(steps=[], wanted=wanted, decision="DECLINE", decline_quote="compute each TF's outdegree per sample",
+                sample_count=40, sample_count_quote="40 LIONESS networks")
+    decided = apply_rules(task, empty)
+    assert decided.kind == "DO" and decided.steps == ["PORCUPINE"] and decided.partial_quote
+    # a refusal for another reason stands
+    other = raw(steps=["PORCUPINE"], wanted=wanted, decision="DECLINE", decline_quote="40 LIONESS networks")
+    assert apply_rules(task, other).kind == "DECLINE"
+    # with only the ungiven result asked for, R6 still refuses the whole request
+    alone = raw(steps=["PORCUPINE"], wanted=wanted[:1])
+    decided = apply_rules(task, alone)
+    assert decided.kind == "DECLINE" and decided.rules[-1].startswith("R6") and not decided.partial_quote
+    # the contract rules still check the partial plan: five networks are below PORCUPINE's minimum of eight
+    few = task.replace("40 LIONESS", "5 LIONESS")
+    form = raw(steps=["PORCUPINE"], wanted=wanted, sample_count=5, sample_count_quote="5 LIONESS networks")
+    assert apply_rules(few, form).kind == "DECLINE"
+
+
 def test_r9_no_replicates_stated():
     task = ("scRNA-seq from exactly two biopsies: one lesion from one patient and one healthy sample from one "
             "volunteer. There are no other donors and no replicates. I need the test of which TF-gene edges differ "

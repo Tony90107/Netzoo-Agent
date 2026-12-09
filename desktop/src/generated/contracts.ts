@@ -7,7 +7,7 @@
 
 /** Everything a client needs to render the current question. */
 export type ViewPayload = {
-  prompt_kind: "main" | "clarification" | "input_confirmation" | "preference_confirmation" | "execution_confirmation";
+  prompt_kind: "main" | "clarification" | "input_confirmation" | "execution_confirmation";
   text: string;
   menu_enabled: boolean;
   mode: "Planning" | "Execute" | "Test";
@@ -31,7 +31,6 @@ export type WorkflowPlan = {
   status: "ready" | "needs_input" | "needs_confirmation" | "respond_only";
   question: string | null;
   workflow_handoff: WorkflowHandoff | null;
-  preference_proposals: PreferenceProposal[];
   memory_notes: string[];
   policy_hash: string | null;
   policy_notes: string[];
@@ -68,7 +67,7 @@ export type WorkflowStep = {
 };
 
 export type PreferenceProposal = {
-  key: "default_output_dir" | "allow_demo_autofill" | "reuse_last_inputs" | "preferred_workflow";
+  key: "default_output_dir" | "allow_demo_autofill" | "reuse_last_inputs";
   value: string;
   reason: string;
 };

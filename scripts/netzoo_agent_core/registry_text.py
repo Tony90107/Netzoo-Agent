@@ -79,7 +79,12 @@ def _preparation_lines() -> list[str]:
         + f". It writes a normalized expression matrix that {_workflow_names(CHAINABLE_ACTIONS)} can then read. "
         f"Required inputs: {', '.join(normalize.required_inputs)}. "
         f"Controls: normalization_method one of {methods} (default snail); "
-        f"{_defaults('normalize_expression', skip=('normalization_method',))}.",
+        "log_transform none (default), log2p1 = log2(x+1) (a plain log(x+1)) or log1p = natural log(x+1) of the "
+        "normalized values, after any method; log2p1 is added on its own when PCA, t-SNE, UMAP, PANDA or "
+        "LIONESS-PANDA comes next (unless the request says no log), and offered as a choice otherwise; "
+            "batch_file (sample, batch) runs ComBat-seq batch correction on the raw counts before the method (the "
+            "groups file is kept as the condition), for requests to correct batch effects or that name ComBat-seq; "
+        f"{_defaults('normalize_expression', skip=('normalization_method', 'log_transform'))}.",
         dimension_reduction_line(),
     ]
 
@@ -95,7 +100,9 @@ def dimension_reduction_line() -> str:
             "other numeric table) in two or a few dimensions, to see which samples are alike -- PCA (principal "
             "components, with the variance each explains), t-SNE or UMAP (neighbourhood embeddings). It can run alone "
             "or after a step whose output is such a table. Produces a coordinates table and a scatter plot, coloured by "
-            f"group when a groups file is given. Required inputs: {', '.join(step.required_inputs)}. Controls: "
+            "group when a groups file is given, plus one plot per metadata column asked for (color_by): discrete "
+            "columns with a colour per category and a legend, continuous ones as z-scores with a colour bar. "
+            f"Required inputs: {', '.join(step.required_inputs)}. Controls: "
             "reduction_method pca (default), tsne or umap; n_components default 2; observations auto (samples are the "
             "columns or the rows); perplexity (t-SNE); n_neighbors (UMAP); scale_data default False; seed default 0; "
-            "groups_file.")
+            "groups_file; metadata_file with color_by (columns) and color_type (auto, discrete, continuous).")

@@ -19,7 +19,6 @@ with the reason, never mixed into the options.
 from __future__ import annotations
 
 
-
 from .phrases import clip
 
 __all__ = [
@@ -49,12 +48,5 @@ def describe(parts, ranks=None) -> str:
             texts[index] = clip(part, _DESCRIPTION_LIMIT)
             kept.append(index)
     return " · ".join(texts[i][:1].upper() + texts[i][1:] for i in sorted(kept))
-
-
-_REGULATOR_LABELS = {
-    ("tf",): "Transcription factors only",
-    ("mirna",): "miRNAs only",
-    ("mirna", "tf"): "Both TFs and miRNAs",
-}
 
 

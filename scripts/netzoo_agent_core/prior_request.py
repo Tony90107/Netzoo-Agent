@@ -251,7 +251,7 @@ def sponge_plan_lines(decision: dict) -> list[str]:
               + ("[from your request]" if upstream is not None or downstream is not None else "[SPONGE default]"))
     return [
         said("sponge_tf_names", "TFs", "every vertebrate JASPAR CORE motif"),
-        said("jaspar_release", "JASPAR release", "the newest"),
+        said("jaspar_release", "JASPAR release", "JASPAR2026 (pinned)"),
         said("genome_assembly", "Genome assembly"),
         window,
         "- Organism: human (SPONGE builds human priors only)",

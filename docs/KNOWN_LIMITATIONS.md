@@ -31,6 +31,25 @@ Last updated 2026-11-08. These are deliberate trade-offs or known gaps, not hidd
 - SNAIL's group-preserving effect is small on raw counts (group weights near plain quantile); whether SNAIL should
   take raw counts or CPM, and whether it stays the default, are open questions.
 
+## Data checks and their thresholds
+
+Code reads these from the files; each is a heuristic, so a borderline file can be read either way.
+
+- **Raw counts:** no negative value, a largest value of at least 100, and whole numbers (at least 99% of all values,
+  or at least half of the non-zero values, as in RSEM expected counts). The sample totals are reported; when they are
+  at least 1.5-fold apart the plan also says that depth differs. Before 2026-12-01 the 1.5-fold spread was required, so
+  raw counts with similar sequencing depths were not recognised.
+- **A single-cell table (only when looking for files):** at least half of the first 2,000 rows' values are zero, none
+  is negative, some are above 1, and the columns are cells: at least 80% of the column names end in a cell barcode,
+  or another table in the same folder lists at least half of them (cell metadata). A 10x Matrix Market folder always
+  counts. Sparsity alone is not enough: a mutation table (97% zeros) once passed it.
+- **Outputs of the six packages:** every value is a finite number, a network is not one constant value, and a PANDA
+  network's TFs and genes appear in its inputs. SPONGE priors may be all ones.
+- **Run records:** every successful step writes `<step>-<UTC time>.manifest.json` beside its outputs: the command,
+  the step's settings, sha256 of each input and output file, the pinned upstream versions, the agent's commit and
+  switch values, and the verdict the run was approved under. SPONGE uses JASPAR2026 unless the request names another
+  release.
+
 ## Known gaps
 
 - PUMA with a precomputed co-expression matrix: upstream netZooPy appears to recompute correlation from the

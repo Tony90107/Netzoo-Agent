@@ -33,6 +33,7 @@ __all__ = [
     "list_directory",
     "subdirectories",
     "preview",
+    "image",
 ]
 
 #: The one subtree the window may browse. Inputs are the agent's business.
@@ -48,6 +49,9 @@ MAX_COLUMNS = 50
 
 TABLE_SUFFIXES = {".tsv", ".csv", ".txt"}
 TEXT_SUFFIXES = {".md", ".json", ".yaml", ".yml", ".log"}
+#: Raster images the window may show inline. SVG is left out: it can carry script.
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+MAX_IMAGE_BYTES = 15_000_000
 
 
 class OutsideRoot(ValueError):
@@ -387,3 +391,16 @@ def preview(relative: str, *, offset: int = 0, version: str = "") -> FilePreview
     if current_version != f"{after.st_size}:{after.st_mtime_ns}:{after.st_ino}":
         raise FileChanged("This file changed while it was being read. Refresh the preview.")
     return replace(result, version=current_version)
+
+
+def image(relative: str) -> tuple[bytes, str]:
+    """A raster image under the root, for an inline preview: (bytes, media type)."""
+    target = _resolve(relative)
+    if not target.exists():
+        raise FileNotFoundError(relative)
+    media_type = IMAGE_TYPES.get(target.suffix.lower())
+    if not target.is_file() or media_type is None:
+        raise PreviewInvalid(f"{relative!r} is not a previewable image")
+    if target.stat().st_size > MAX_IMAGE_BYTES:
+        raise PreviewInvalid(f"{relative!r} is larger than {MAX_IMAGE_BYTES // 1_000_000} MB; open it externally instead")
+    return target.read_bytes(), media_type

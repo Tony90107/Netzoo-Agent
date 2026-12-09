@@ -256,6 +256,14 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     display_group.add_argument(
+        "--steps",
+        action="store_true",
+        help=(
+            "Print every step as it finishes, with its findings. By default each action "
+            "is one entry, completed in place, under a status line naming the running step."
+        ),
+    )
+    display_group.add_argument(
         "--verbose",
         action="store_true",
         help="Show the full evidence ledger, graph events, evaluator details, and log paths.",

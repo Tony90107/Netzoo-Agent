@@ -16,7 +16,6 @@ ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from netzoo_agent_core.execution_sponge import sponge_input_errors, validate_sponge_output  # noqa: E402
-from netzoo_agent_core.interpretation.ruled_out import route_available  # noqa: E402
 from netzoo_agent_core.prior_request import (  # noqa: E402
     PRIOR_CONSUMERS, SPONGE_MOTIFS_JASPAR2026, prior_requested, requested_tf_names,
     sponge_plan_lines,
@@ -75,12 +74,6 @@ def test_sponge_is_human_only_and_waits_for_execute():
     assert sponge_input_errors({"taxon": "Homo sapiens"}) == []
     assert action_operation_kind("build_priors") == "transform" and "build_priors" in PREPARATION_ACTIONS
     assert {"run_panda", "run_scorpion", "run_otter", "run_lioness_panda"} <= PRIOR_CONSUMERS
-
-
-def test_a_missing_motif_prior_names_sponge_instead_of_nothing():
-    reason = route_available("run_panda", {"motif_prior": "I don't have a motif file"})
-    assert "PANDA needs a TF motif prior; SPONGE (registered) can build a human motif prior" in reason
-    assert "no registered workflow or tool provides it" not in reason
 
 
 def test_the_output_check_reads_both_priors_and_the_manifest(tmp_path):

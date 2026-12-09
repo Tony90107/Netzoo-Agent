@@ -11,28 +11,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
 from netzoo_agent_core.contracts import TaskDecision  # noqa: E402
-from netzoo_agent_core.contracts.capability_check import (  # noqa: E402
-    CapabilityCheck, CheckedRequirement,
-)
-
-
-def _row(status, delivered=(), kind="result", **extra):
-    return CheckedRequirement(quote="a network", kind=kind, status=status, delivered_by=list(delivered), **extra)
-
-
-def _decision(action="no_tool", rows=None, **extra):
-    check = None if rows is None else CapabilityCheck(requirements=rows, **{
-        k: extra.pop(k) for k in ("full_gap", "provisional", "unavailable") if k in extra})
-    fields = {"confidence": 0.9, **extra}
-    return TaskDecision(action=action, in_scope=True, should_execute=action != "no_tool", reason="r",
-                        capability_check=check, **fields)
 
 
 # Phase 1 (spec section 5): a request that names no result is CLARIFY, asked before any workflow is chosen.
-
-def _goal_check(goal, quote, rows=None, **extra):
-    return CapabilityCheck(requirements=rows if rows is not None else [_row("not_available")], goal=goal,
-                           goal_quote=quote, **extra)
 
 
 def _with_check(check, **extra):

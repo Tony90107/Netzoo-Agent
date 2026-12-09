@@ -20,7 +20,6 @@ __all__ = ["Event", "Prompt", "Stop", "Turn"]
 PromptKind = Literal[
     "execution_confirmation",
     "input_confirmation",
-    "preference_confirmation",
     "clarification",
     "main",
 ]
