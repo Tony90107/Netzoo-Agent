@@ -282,6 +282,18 @@ export class SessionSocket {
     this.send({ type: "set_model", model });
   }
 
+  /** A message waiting for a model switch to land; dropped if the daemon refuses the switch. */
+  private afterSwitch: string | null = null;
+
+  /**
+   * Switch to `model`, then send `text` again on it: the "Retry with a paid model" button. The message waits for
+   * `model_changed`, so a refused switch never sends it on the old model.
+   */
+  retryOn(model: string, text: string): void {
+    this.afterSwitch = text;
+    this.setModel(model);
+  }
+
   declineExecution(): void {
     this.onChange((s) => ({ ...s, view: null, entries: [...s.entries, timestamped({
       kind: "user", id: entryId(), text: "Declined execution of the current plan.", action: "confirmation",
@@ -331,6 +343,14 @@ export class SessionSocket {
       const next = reduce(state, envelope.type, payload);
       return gap ? { ...next, missedEvents: true } : next;
     });
+    if (this.afterSwitch !== null && envelope.type === "model_changed") {
+      const text = this.afterSwitch;
+      this.afterSwitch = null;
+      this.answer(text);
+    } else if (this.afterSwitch !== null && envelope.type === "error"
+      && String((envelope.payload as Record<string, unknown>).error_type ?? "").startsWith("Model")) {
+      this.afterSwitch = null;
+    }
   }
 }
 

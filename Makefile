@@ -9,7 +9,7 @@
 #                       unchanged rebuild quick), then make check -- after a change to Dockerfile, Dockerfile.test,
 #                       environment.yml or the pinned package refs
 #   make check-local    the Python checks with the host's Python, then the desktop checks
-#   make check-desktop  the desktop checks alone
+#   make check-desktop  the desktop checks alone (TypeScript in a Node container, then the Rust tests with cargo)
 #
 # The Python checks (scripts/check.sh): the switch registry reads the environment, the workflow specs agree with the
 # Python registry, the lean rules document is the registry's, and the full test suite passes. publish_public.sh runs

@@ -4,7 +4,7 @@
 import { Fragment, ReactNode, useEffect, useRef, useState } from "react";
 
 import { DaemonConfig } from "../../transport/daemon";
-import { isImagePath } from "../../transport/files";
+import { isImagePath, readSettings } from "../../transport/files";
 import { TraceEvent } from "../../transport/protocol";
 import { Entry, entryTimestamp, SessionState } from "../../transport/session";
 import { FigureStrip } from "../files/OutputImage";
@@ -18,6 +18,7 @@ import { ReplyCardView } from "./ReplyCardView";
 import { seconds, TurnActivity, useElapsed } from "./TurnActivity";
 import { insertIntoComposer } from "./composerBus";
 import { FindBar } from "./FindBar";
+import { findTrouble, ModelTrouble } from "./ModelTrouble";
 
 function BubbleBody({ entry }: { entry: Entry }) {
   if (entry.kind === "error") {
@@ -106,6 +107,8 @@ type Props = {
   /** The find-in-conversation bar (⌘F / Ctrl+F). */
   findOpen?: boolean;
   onCloseFind?: () => void;
+  /** Send a message again after the model could not answer, on another model when one is given. */
+  onRetry?: (text: string, model?: string) => void;
 };
 
 export function Conversation({
@@ -120,6 +123,7 @@ export function Conversation({
   config,
   findOpen = false,
   onCloseFind,
+  onRetry,
 }: Props) {
   const tail = useRef<HTMLDivElement>(null);
   const thread = useRef<HTMLDivElement>(null);
@@ -140,6 +144,9 @@ export function Conversation({
   }, [session.entries.length, session.trace.length, session.busy, session.view]);
 
   // Edit needs a free-text box to land in: the main prompt, not a running turn or an approval.
+  const paidModel = usePaidModel(config);
+  const trouble = session.busy || session.stopped ? null
+    : findTrouble(session.trace, session.entries, session.models?.router ?? "");
   const canEdit = !session.busy && !session.stopped && (session.view?.prompt_kind ?? "main") === "main";
 
   return (
@@ -162,6 +169,7 @@ export function Conversation({
             <TurnActivity run={item.run} busy={session.busy && item.run.id === runs.at(-1)?.id} incomplete={session.missedEvents} />
             {config ? <FigureStrip config={config} paths={runImages(session.trace, item.run.id)} onOpen={(path) => onOpenOutputs?.([path])} /> : null}
           </Fragment>)}
+        {trouble && onRetry ? <ModelTrouble trouble={trouble} paidModel={paidModel} onRetry={onRetry} /> : null}
         {session.busy ? (
           <div className="thread__progress">
             {/* While a step box is live it already says what is happening; this row keeps only Interrupt. */}
@@ -238,4 +246,17 @@ function BusyLine({ session }: { session: SessionState }) {
       {sentAt ? <span className="turn-live__elapsed">{seconds(elapsed * 1000)}</span> : null}
     </span>
   );
+}
+
+/** The first paid model NetZoo recommends under this provider (the "Retry with … (paid)" offer), or "". */
+function usePaidModel(config?: DaemonConfig): string {
+  const [paid, setPaid] = useState("");
+  useEffect(() => {
+    if (!config) return;
+    readSettings(config).then((settings) => {
+      const list = settings.provider?.recommended_models ?? settings.model_choices ?? [];
+      setPaid(list.find((name) => !name.endsWith(":free")) ?? "");
+    }).catch(() => undefined);
+  }, [config]);
+  return paid;
 }

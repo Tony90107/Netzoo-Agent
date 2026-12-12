@@ -444,14 +444,31 @@ pub fn stop(root: &Path) {
         .map(|mut child| std::thread::spawn(move || child.wait()));
 }
 
+/// Held by every test that sets or reads NETZOO_DOCKER or DOCKER_HOST. `cargo test` runs tests as threads of one
+/// process, which share the environment: without the lock, one test's fake docker was picked up by another
+/// (CI on GitHub, 2026-12-12).
+#[cfg(test)]
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+fn lock_env() -> std::sync::MutexGuard<'static, ()> {
+    ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// These touch the real `docker` binary and the process environment, so
-    /// they are written to run one at a time (`--test-threads=1`).
+    /// This one runs the real `docker` binary against a dead socket, so it
+    /// needs docker installed; on a machine without it (a CI runner) it
+    /// says so and checks nothing.
     #[test]
     fn an_unreachable_engine_is_reported_as_docker_not_running() {
+        let _env = lock_env();
+        if Command::new(docker_program()).arg("--version").output().is_err() {
+            eprintln!("skipped: no docker command on this machine");
+            return;
+        }
         let root = project_root().expect("the repo must contain docker-compose.yml");
         let previous = std::env::var("DOCKER_HOST").ok();
         std::env::set_var("DOCKER_HOST", "unix:///tmp/netzoo-no-such-docker.sock");
@@ -488,6 +505,7 @@ mod path_tests {
 
     #[test]
     fn docker_is_found_without_a_useful_path() {
+        let _env = lock_env();
         // A Finder-launched app has launchd's PATH, which does not include
         // /usr/local/bin, so resolution must not depend on PATH at all.
         let program = docker_program();
@@ -505,10 +523,13 @@ mod path_tests {
 
     #[test]
     fn an_explicit_override_wins_when_it_exists() {
+        let _env = lock_env();
         let previous = std::env::var("NETZOO_DOCKER").ok();
         std::env::set_var("NETZOO_DOCKER", "/definitely/not/here/docker");
         let ignored = docker_program();
-        std::env::set_var("NETZOO_DOCKER", "/bin/sh");
+        // Any file that exists will do; the test binary itself exists on every system (/bin/sh does not on Windows).
+        let existing = std::env::current_exe().unwrap();
+        std::env::set_var("NETZOO_DOCKER", &existing);
         let honoured = docker_program();
         match previous {
             Some(value) => std::env::set_var("NETZOO_DOCKER", value),
@@ -516,7 +537,7 @@ mod path_tests {
         }
 
         assert_ne!(ignored, PathBuf::from("/definitely/not/here/docker"));
-        assert_eq!(honoured, PathBuf::from("/bin/sh"));
+        assert_eq!(honoured, existing);
     }
 }
 
@@ -527,6 +548,7 @@ mod diagnostic_tests {
 
     #[test]
     fn diagnostics_only_inspect_and_resolve_the_compose_image() {
+        let _env = lock_env();
         let directory =
             std::env::temp_dir().join(format!("netzoo-diagnostics-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();

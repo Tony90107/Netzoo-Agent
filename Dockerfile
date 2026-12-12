@@ -29,6 +29,25 @@ RUN micromamba create -y -n netzoo-r -c conda-forge -c bioconda \
     && micromamba clean -a -y \
     && /opt/conda/envs/netzoo-r/bin/Rscript -e 'suppressPackageStartupMessages({library(DESeq2); library(edgeR); library(preprocessCore); library(jsonlite)}); cat("R normalization packages OK\n")'
 
+# preprocessCore's threaded quantile normalization gives each thread a stack of PTHREAD_STACK_MIN plus one page. On
+# x86_64 that is 20 KB, less than the thread-local storage of the libraries R loads, so pthread_create fails with
+# EINVAL on every amd64 machine ("ERROR; return code from pthread_create() is 22"). CI on GitHub found it 2026-12-12;
+# arm64's minimum is 128 KB, which is why the Apple Silicon image worked. Rebuild the same version (1.72.0, pinned
+# commit) from source without its threading. It runs one thread unless R_THREADS is set, so results do not change.
+# The compilers live in a throwaway environment. The last line fails the build if quantile normalization still fails.
+ARG PREPROCESSCORE_REF=f8fc99ac2632b1d08ec1bfe3021e3e02fc8c60b7
+RUN micromamba create -y -n rbuild -c conda-forge c-compiler make \
+    && micromamba run -n netzoo curl -fsSL -o /tmp/preprocessCore.tar.gz \
+         "https://codeload.github.com/bioc/preprocessCore/tar.gz/${PREPROCESSCORE_REF}" \
+    && mkdir /tmp/preprocessCore \
+    && tar xzf /tmp/preprocessCore.tar.gz --strip-components=1 -C /tmp/preprocessCore \
+    && PATH="/opt/conda/envs/rbuild/bin:$PATH" /opt/conda/envs/netzoo-r/bin/R CMD INSTALL \
+         --configure-args=--disable-threading /tmp/preprocessCore \
+    && rm -rf /tmp/preprocessCore /tmp/preprocessCore.tar.gz \
+    && micromamba env remove -y -n rbuild \
+    && micromamba clean -a -y \
+    && /opt/conda/envs/netzoo-r/bin/Rscript -e 'suppressPackageStartupMessages(library(preprocessCore)); stopifnot(packageVersion("preprocessCore") == "1.72.0"); m <- matrix(c(5, 2, 3, 4, 1, 6, 9, 8, 7), 3); q <- normalize.quantiles(m); stopifnot(max(abs(apply(q, 2, sort) - rowMeans(apply(m, 2, sort)))) < 1e-12); cat("preprocessCore quantile normalization OK\n")'
+
 # PORCUPINE (kuijjerlab/PORCUPINE, R): pathway-level PCA over sample-specific
 # LIONESS networks. Not on CRAN/Bioconductor and has no releases, so pin the
 # commit; dependencies come from conda in the same netzoo-r env. Tested 2026-11-05.

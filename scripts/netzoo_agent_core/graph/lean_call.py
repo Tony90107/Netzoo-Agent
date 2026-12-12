@@ -475,6 +475,13 @@ UNREAD = ("The model could not read your request just now ({error}), so nothing 
           "again.")
 
 
+def _final_failure(error: Exception) -> bool:
+    """A failure a second call cannot fix (2026-12-12): the day's free quota is spent, or the model is gone. The person
+    is told at once, with the choice of another model, instead of after a second identical refusal."""
+    text = str(error)
+    return "free-models-per-day" in text or type(error).__name__ == "NotFoundError"
+
+
 def _unread(context, state: dict, requirements, error: Exception) -> dict:
     """Repair 4.1 (2026-11-30): a lean call that failed twice answers as such. Before, the older routing path answered
     the turn instead -- another decision system, which routes all fifteen workflows (local traces: 5 of 114 lean calls,
@@ -541,6 +548,8 @@ def classify_lean(context, state: dict, user_task: str) -> dict:
                 record_event(context, state, "lean.failed", "classify", {
                     "model": model, "attempt": attempt, "error": f"{type(error).__name__}: {error}"[:300],
                     "seconds": round(time.time() - started, 2)})
+                if _final_failure(error):
+                    break
                 if attempt == 1:
                     time.sleep(getattr(context, "lean_retry_seconds", 3.0))
         if found is None:
