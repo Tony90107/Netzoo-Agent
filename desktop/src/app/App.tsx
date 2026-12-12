@@ -571,6 +571,7 @@ export function App() {
                 onSwitch={(model) => socket.current?.setModel(model)} />}
               findOpen={findOpen}
               onCloseFind={() => setFindOpen(false)}
+              onRetry={(text, model) => model ? socket.current?.retryOn(model, text) : socket.current?.answer(text)}
             />
           </div>
         </div>

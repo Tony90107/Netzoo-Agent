@@ -54,17 +54,15 @@ PROVIDERS = {
 }
 
 #: OpenRouter free models offered in the desktop's model menus, best first.
-#: Picked 2026-11-14 from the 14 ":free" models OpenRouter listed: each answered
-#: one forced function call (the way every NetZoo role calls its model)
-#: correctly on a per-sample PANDA/LIONESS routing question. Left out:
-#: gemma-4-31b/26b (rate-limited upstream), inkling-2-small (403, restricted to
-#: named agent harnesses), ling-3.2-flash (31 s for one call), and the small
-#: coding models. One call each is a smoke test, not a routing measurement.
+#: Re-picked 2026-12-12 from the 11 ":free" models OpenRouter listed then (ERNIE 5.5 Flash and Dots3 Note had been
+#: retired), on 12 final-blind-bank items through the lean decider, the call every turn starts with. Kept: Nemotron 3.5
+#: Super VL and Nemotron 3 Ultra (12/12 read). Left out: Gemma 4 31B/26B (every call 429 "rate-limited upstream"),
+#: Muse Ember 1.1 (no answer on 3 of 12) and Flint 1.1 (no usable answer, minutes a call). On all 179 items Super VL
+#: scored 152/179 against particle-1's 160/179 (0 items better, 8 worse, 3 of them out-of-scope requests it would run)
+#: at 23 s a call against 10 s, so it is offered, not the default. Both have one provider (NVIDIA).
 FREE_OPENROUTER_MODELS = (
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "baidu/ernie-5.5-flash-preview:free",
     "nvidia/nemotron-3.5-super-vl:free",
-    "dots-studio/dots-3-note-preview:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
 )
 
 PROVIDER_PATH = PROJECT_ROOT / ".netzoo" / "provider" / "provider.json"

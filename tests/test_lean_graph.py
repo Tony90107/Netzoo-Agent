@@ -363,3 +363,12 @@ def test_reasoning_models_get_room_to_answer():
 
     assert lean_max_tokens("particle-ai/particle-1") == 6000 and lean_max_tokens("particle-ai/particle-1:free") == 6000
     assert lean_max_tokens("nvidia/nemotron-3.5-super-vl:free") == 6000 and lean_max_tokens("openai/gpt-4o-mini") == 1200
+
+
+def test_a_spent_free_quota_is_not_asked_twice():
+    # 2026-12-12: a second call cannot succeed when the day's free quota is used up; the person is told at once.
+    result, context = run("Run PANDA.", RuntimeError("Error code: 429 - {'error': {'message': 'Rate limit exceeded: "
+                                                     "free-models-per-day-high-balance'}}"))
+    failed = [payload for event, payload in context.recorder.events if event == "lean.failed"]
+    assert [payload["attempt"] for payload in failed] == [1]
+    assert TaskDecision.model_validate(result["decision"]).core.kind == "UNCHECKED"
