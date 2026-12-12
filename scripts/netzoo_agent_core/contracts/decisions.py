@@ -179,6 +179,11 @@ class TaskDecision(BaseModel):
     # correction (so a missing batch file is asked for). Omitted while unset.
     batch_file: str | None = Field(default=None, exclude_if=lambda value: value is None)
     batch_correction: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 2026-12-10: the sample-sheet columns holding the batch and the condition, when the batch or groups file is a
+    # sheet; and "none" once the user chose to correct with no condition kept (the groups question is then not asked).
+    batch_column: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    group_column: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    batch_condition: Literal["none"] | None = Field(default=None, exclude_if=lambda value: value is None)
     snail_aggregation: Literal["median", "mean", "auto"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )

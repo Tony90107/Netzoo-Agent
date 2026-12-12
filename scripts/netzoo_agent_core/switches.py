@@ -25,7 +25,7 @@ from pathlib import Path
 __all__ = ["SWITCHES", "Switch", "check_environment", "code_version", "on", "warm_code_version", "snapshot", "snapshot_sha256", "value"]
 
 _ON_OFF = ("on", "off")
-LEAN_RULE_IDS = ("R20", "R0", "R12", "R4", "R1", "R11", "R13", "R14", "R2", "R3", "R5", "R8", "R19", "R9", "R10", "R1b", "R6",
+LEAN_RULE_IDS = ("R6b", "R20", "R0", "R12", "R4", "R1", "R11", "R13", "R14", "R2", "R3", "R5", "R8", "R19", "R9", "R10", "R1b", "R6",
                  "R17", "R15")
 """The lean decider's rules in the order they run (`lean.rules.RULES`, then R17 and R15 in `lean.decide`), for
 NETZOO_LEAN_RULES_OFF; kept here so reading a switch imports no decider code (tests check the two agree)."""

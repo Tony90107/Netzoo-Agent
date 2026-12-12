@@ -32,6 +32,8 @@ class RuleState:
     decline_quote: str = ""
     partial_quote: str = ""
     """R20: the request's words for the result no workflow gives, when the rest of the request is planned."""
+    partial_line: str = ""
+    """R6b: the code-written not-done line for the partial part (its words and the capability sheet's reason)."""
     known: dict = field(default_factory=dict)
     """What the profile's research ledger holds for files the request names (phase 7.5): {"organism": {...}}."""
 
@@ -389,6 +391,47 @@ def _r20(s: RuleState) -> None:
                    f"{given[0][0].get('kind')} is, so the rest is planned")
 
 
+def _r6b(s: RuleState) -> None:
+    """A result asked for between two named sides that a planned step's group near miss covers (`group_near_miss`,
+    2026-12-09: PORCUPINE finds variation across all samples, never a group comparison) is not planned: with another
+    result the plan gives, a partial DO naming it as not done; alone, a refusal. The line quotes the request and states
+    the capability sheet's reason (why_not, with its source): code found the two sides, so the reason is not a guess.
+    Runs before R20, and applies when the request names the step too (a name does not change what PORCUPINE gives).
+    The model's own refusal (live MCP 4baf58f4) gets the same line when the request names the step and the refused
+    words name two sides; with no step named nothing ties the refusal to PORCUPINE, so it keeps naming the words only."""
+    from . import _NAMED_IN_SCOPE, SYSTEM_NAME, _menu, group_near_miss, scope
+    from .request_facts import _found
+
+    refused = s.raw.get("decline_quote", "")
+    if s.kind == "DECLINE" and not s.rules and s.raw.get("decision") == "DECLINE" and _found(s.task, refused):
+        named = list(dict.fromkeys(SYSTEM_NAME.get(m.group(0).upper(), m.group(0).upper())
+                                   for m in _NAMED_IN_SCOPE.finditer(s.task)))
+        if near := group_near_miss("", refused, named, named=True):
+            s.decline_quote, s.reply = refused, f'"{refused}" -- {near.why_not}'
+            s.rules.append(f"R6b: the model's refusal names two sides for {near.workflow}'s group near miss ({refused})")
+        return
+    if not (s.kind == "DO" and s.steps and s.raw.get("wanted") is not None):
+        return
+    givers = {key: given for key, _, given in _menu(scope())}
+    results = [item for item in s.raw["wanted"] if item.get("role") == "result" and _found(s.task, item.get("quote", ""))]
+    hits = [(item, near) for item in results if (near := group_near_miss(item.get("kind"), item.get("quote", ""),
+                                                                         s.steps))]
+    if not hits:
+        return
+    (item, near), quote = hits[0], hits[0][0].get("quote", "")
+    line = f'"{quote}" -- {near.why_not}'
+    rest = [other for other in results if all(other is not hit for hit, _ in hits)
+            and (givers.get(other.get("kind")) or frozenset()) & set(s.steps)]
+    if rest:
+        s.partial_quote, s.partial_line = quote, line
+        s.reply = f"{s.reply}\n\nNot done: {line}".strip()
+        s.rules.append(f"R6b: partial: two sides named for {near.workflow}'s group near miss ({quote}); "
+                       "the rest is planned")
+    else:
+        s.kind, s.question, s.decline_quote, s.reply = "DECLINE", "", quote, line
+        s.rules.append(f"R6b: two sides named for {near.workflow}'s group near miss ({quote})")
+
+
 def _r6(s: RuleState) -> None:
     from . import scope
     from ..interpretation.reason_layers import UNMATCHED_RESULT
@@ -413,6 +456,11 @@ def stated_settings(s: RuleState) -> list[dict]:
 
 
 RULES: tuple[Rule, ...] = (
+    Rule("R6b", "a comparison between two named sides that the step's group near miss covers",
+         "capability sheet near miss (porcupine.no_differential_expression, Belova et al. 2023); PORCUPINE expert "
+         "via the user 2026-12-09",
+         "DO becomes DECLINE, or a partial DO, with the sheet's reason", "live MCP a05db5e8 (2026-12-09)",
+         ("tests/test_lean_decider.py",), _r6b),
     Rule("R20", "DO + partial: plan what a step gives, name what none gives",
          "user decision 2026-10-23 (DO + partial); capability sheet; blind reading",
          "DO, or the model's refusal of that part, becomes a partial DO", "2026-12-06 C3",

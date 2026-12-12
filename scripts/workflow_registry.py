@@ -1522,14 +1522,14 @@ ACTION_DEFINITIONS: dict[ActionName, ActionDefinition] = {
         "NORMALIZE-EXPRESSION",
         required_inputs=("expression_file", "output_file"),
         optional_inputs=("groups_file", "snail_aggregation", "normalization_method", "gene_lengths_file",
-                         "log_transform", "log_choice", "batch_file"),
+                         "log_transform", "log_choice", "batch_file", "batch_column", "group_column"),
         executor_fields=(
             "expression_file", "output_file", "groups_file", "snail_aggregation", "normalization_method",
-            "gene_lengths_file", "log_transform", "log_choice", "batch_file",
+            "gene_lengths_file", "log_transform", "log_choice", "batch_file", "batch_column", "group_column",
         ),
         executor_defaults={
             "groups_file": "", "snail_aggregation": "median", "normalization_method": "snail", "gene_lengths_file": "",
-            "log_transform": "", "log_choice": "", "batch_file": "",
+            "log_transform": "", "log_choice": "", "batch_file": "", "batch_column": "", "group_column": "",
         },
         local=True,
     ),

@@ -14,6 +14,7 @@ unconfirmed, and the two are never run as one). Any other workflow named alongsi
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .contracts import InputEvidence, RequestedOutcome, TaskDecision
@@ -35,7 +36,8 @@ __all__ = [
     "method_named", "methods_for_needs", "named_methods", "verified_needs", "METHOD_OPTION_LINES", "method_choice_evidence",
     "normalize_first_request", "with_raw_count_note", "SMOOTH_QUANTILE_NOTE", "log_transform_named",
     "log_transform_value", "with_log_choice", "AUTO_LOG_NEXT", "log_option_request", "unlogged_normalized_input",
-    "unlogged_input_line", "redo_with_log_request", "batch_requested", "batch_file_evidence",
+    "unlogged_input_line", "redo_with_log_request", "batch_requested", "batch_file_evidence", "batch_described",
+    "groups_choice_evidence", "normalization_questions", "batch_offer", "sample_sheet_path", "BATCH_OFFER_LABEL", "batch_first_request",
 ]
 
 _METHOD_WORDS = {
@@ -157,6 +159,8 @@ def _request_paths(task: str) -> dict[str, str]:
                            r"((?:/|\./|\.\./|~)\S+|\S+\.(?:tsv|txt|csv|tab))", task, re.I)
     ) and is_path_token(found.group(1).rstrip(_TRAILING)):
         paths["batch_file"] = found.group(1).rstrip(_TRAILING)
+    if sheet := sample_sheet_path(task):  # 2026-12-10: never the matrix; read as batches (and groups) when asked
+        paths["sample_sheet"] = sheet
     if "gene_lengths_file" not in paths and (
         found := re.search(r"\blengths?\b[^/~\n]{0,40}?\s((?:/|\./|\.\./|~)\S+|\S+\.(?:tsv|txt|csv|tab))", task, re.I)
     ) and is_path_token(found.group(1).rstrip(_TRAILING)):
@@ -275,9 +279,80 @@ _BATCH_NEGATED = re.compile(
 )
 
 
+_PATHS = re.compile(r"\S*[/\\]\S*|\S+\.(?:tsv|txt|csv|tab|gz)\b", re.I)
+
+
+def _words(task: str) -> str:
+    """The request without its paths: "data/combat-demo/counts.tsv" names a folder, not ComBat-seq (2026-12-10)."""
+    return _PATHS.sub(" ", task or "")
+
+
 def batch_requested(task: str) -> bool:
     """The request asks for ComBat-seq batch correction."""
-    return bool(_BATCH_WORDS.search(task or "")) and not _BATCH_NEGATED.search(task or "")
+    words = _words(task)
+    return bool(_BATCH_WORDS.search(words)) and not _BATCH_NEGATED.search(words)
+
+
+_SHEET_WORDS = re.compile(
+    r"\b(?:meta[- ]?data|annotations?|sample[- ]?(?:sheet|info(?:rmation)?|table|metadata)|phenotypes?|clinical)\b"
+    r"(?:\s+(?:file|table))?(?:\s+(?:is|are|in|at|from))?\s*[:=]?\s*((?:/|\./|\.\./|~)\S+|\S+\.(?:tsv|txt|csv|tab))"
+    r"|(?:樣本(?:資訊|表|註解)|metadata\s*檔?)\s*[:：]?\s*(\S+\.(?:tsv|txt|csv|tab))",
+    re.I,
+)
+
+
+def sample_sheet_path(task: str) -> str | None:
+    """The sample sheet (metadata table) the request labels: "sample sheet data/s.tsv", "metadata in data/m.tsv"."""
+    if found := _SHEET_WORDS.search(task or ""):
+        value = (found.group(1) or found.group(2)).rstrip(_TRAILING)
+        return value if is_path_token(value) else None
+    return None
+
+
+def _batch_settings(task: str) -> dict[str, str]:
+    """The sheet columns and the no-condition choice the request states (2026-12-10): typed (batch_column=run,
+    group_column=condition, batch_condition=none) or in words ("batch column run", "without a condition")."""
+    settings: dict[str, str] = {}
+    for field, words in (("batch_column", r"batch(?:es)?"), ("group_column", r"(?:groups?|conditions?)")):
+        if found := (re.search(rf"\b{field}\s*=\s*['\"]?([\w.-]+)", task, re.I)
+                     or re.search(rf"\b{words}\s+(?:are\s+|is\s+)?(?:in\s+)?(?:the\s+)?column\s*[:=]?\s*['\"]?([\w.-]+)", task, re.I)
+                     or re.search(rf"\bcolumn\s+['\"]?([\w.-]+)['\"]?\s+(?:as|for)\s+(?:the\s+)?{words}\b", task, re.I)):
+            settings[field] = found.group(1).rstrip(_TRAILING)
+    if re.search(r"\bbatch_condition\s*=\s*none\b"
+                 r"|\b(?:with\s+)?no\s+(?:groups?|conditions?)\s+(?:file\s+)?(?:to\s+)?(?:kept|keep|protect\w*)"
+                 r"|\b(?:without|keep(?:ing)?\s+no)\s+(?:a\s+|any\s+)?(?:groups?\s+file|conditions?)\b"
+                 r"|不(?:保留|需要)(?:分組|條件)", task, re.I):
+        settings["batch_condition"] = "none"
+    return settings
+
+
+# A request that describes samples from several batches without asking for batch correction (2026-12-10, user: the
+# system, not the request's words alone, should judge when ComBat-seq is worth raising). It is offered on the plan
+# card, never run unasked: running it needs the batch labels, and correcting a design that does not need it costs.
+_COUNT = r"(?:two|three|four|five|six|several|multiple|different|separate|\d+)"
+_BATCH_DESCRIPTION = re.compile(
+    rf"\b(?:sequenced|processed|prepared|profiled|collected|generated|run)\b[^.;\n]{{0,40}}?\b(?:in|on|across|over)\s+"
+    rf"{_COUNT}\s+(?:sequencing\s+|library\s+)?(?:batch(?:es)?|runs?|lanes?|flow\s?cells?|plates?|rounds?)\b"
+    rf"|\b{_COUNT}\s+(?:(?:sequencing|library)\s+(?:batch(?:es)?|runs)|batches|flow\s?cells|plates)\b"
+    rf"|\b(?:from|across)\s+{_COUNT}\s+(?:centers|centres|sites|labs|laboratories|hospitals|cohorts|studies|"
+    rf"datasets|data\s?sets|GEO\s+series|series|platforms)\b"
+    rf"|\b(?:merged|combined|pooled|integrated)\b[^.;\n]{{0,40}}?\b(?:datasets|data\s?sets|cohorts|studies|series|"
+    rf"GSE\d+|batches)\b"
+    rf"|\bGSE\d+\b[^.;\n]{{0,20}}?(?:\band\b|\+|,)\s*GSE\d+"
+    r"|分\s*(?:兩|二|三|多|幾)\s*(?:次|批)\s*(?:定序|處理|實驗)?|(?:兩|二|三|多|幾|不同)\s*(?:個)?\s*"
+    r"(?:批次|定序批次|中心|醫院|實驗室|資料集|世代)|合併.{0,10}(?:資料集|世代|批次)",
+    re.I,
+)
+
+
+def batch_described(task: str) -> str | None:
+    """The request's words that describe samples from several batches, when it neither asks for batch correction
+    nor says not to correct; None otherwise."""
+    words = _words(task)
+    if not words.strip() or batch_requested(task) or _BATCH_NEGATED.search(words):
+        return None
+    found = _BATCH_DESCRIPTION.search(words)
+    return found.group(0).strip() if found else None
 
 
 def batch_file_evidence(decision: TaskDecision) -> list[InputEvidence]:
@@ -286,7 +361,48 @@ def batch_file_evidence(decision: TaskDecision) -> list[InputEvidence]:
         return []
     return [InputEvidence(field="batch_file", status="missing", reason=(
         "ComBat-seq needs to know each sample's batch: give a tab-separated file with two columns, sample and batch, "
-        "no header, naming every sample of the matrix. It corrects the raw counts before the normalization."))]
+        "no header, naming every sample of the matrix, or a sample sheet (a header row, samples in the first column) "
+        "with a batch column. It corrects the raw counts before the normalization."))]
+
+
+def _sheet_group_column(path: str, named: str = "") -> str | None:
+    from .data.batch_correction import label_column, sheet_columns
+    from .data.paths import _resolve_user_path
+
+    try:
+        columns = sheet_columns(_resolve_user_path(path))
+    except (OSError, ValueError):
+        return None
+    return label_column(columns, "group", named)[0] if columns else None
+
+
+def groups_choice_evidence(decision: TaskDecision) -> list[InputEvidence]:
+    """A batch correction with no condition to keep: asked before anything runs (2026-12-10, user), since ComBat-seq
+    then also removes a biological difference that lines up with the batches. The answer is a groups file, the sample
+    sheet's condition column when the batch file is a sheet that has one, or "none" to correct with no condition."""
+    if (decision.action != "normalize_expression" or not decision.batch_correction or decision.groups_file
+            or decision.batch_condition == "none" or not decision.batch_file):
+        # asked once the batch file is known (live L4, 2026-12-11): a sample sheet given as the batch file is then
+        # offered for its condition column too, which a question asked beside the batch file could not list
+        return []
+    candidates = []
+    sheet_column = _sheet_group_column(decision.batch_file, decision.group_column or "") if decision.batch_file else None
+    if sheet_column:
+        candidates.append(decision.batch_file)
+    candidates.append("none")
+    return [InputEvidence(field="groups_file", status="missing", candidates=candidates, reason=(
+        "ComBat-seq keeps the biological condition you name and removes the rest of each batch's difference. With no "
+        "condition, a real difference between conditions that lines up with the batches is removed too. Which "
+        "condition should it keep? Give a groups file (sample, group; no header) or a sample sheet with a condition "
+        "column"
+        + (f"; candidate 1 is the batch sheet's column {sheet_column!r}" if sheet_column else "")
+        + "; or answer none to correct with no condition kept."))]
+
+
+def normalization_questions(decision: TaskDecision) -> list[InputEvidence]:
+    """What a normalization plan still asks: the method when several fit, the batch file when ComBat-seq has none
+    (2026-12-06), and the condition ComBat-seq keeps when no groups file is given (2026-12-10)."""
+    return method_choice_evidence(decision) + batch_file_evidence(decision) + groups_choice_evidence(decision)
 
 
 def build_normalization_decision(
@@ -298,9 +414,14 @@ def build_normalization_decision(
     if method == "snail" and not re.search(r"(?<![A-Za-z0-9])(?:py)?snail(?![A-Za-z0-9])", task, re.I) and _METHODS["snail"].search(task):
         label += SMOOTH_QUANTILE_NOTE
     paths = _in_named_folder(task, _request_paths(task))
+    sheet = paths.pop("sample_sheet", None)
+    correcting = bool(paths.get("batch_file") or batch_requested(task))
+    if correcting and sheet and not paths.get("batch_file"):
+        paths["batch_file"] = sheet  # "correct batch effects; sample sheet data/s.tsv": the batches are its column
     return with_log_choice(TaskDecision(
         **paths,
-        batch_correction=True if paths.get("batch_file") or batch_requested(task) else None,
+        **_batch_settings(task),
+        batch_correction=True if correcting else None,
         action="normalize_expression", in_scope=True, should_execute=True,
         intent_type="prepare_input", confidence=1.0,
         reason=f"Normalize the expression matrix with {label}.",
@@ -438,39 +559,127 @@ def _already_normalized(expression: str, task: str) -> bool:
     return bool(task and (_NORMALIZED_WORDS.search(task) or non_count_scale(task)))
 
 
-def log_option_request(plan) -> tuple[str, str, str] | None:
-    """The plan card's one-click log step for a normalization plan (2026-12-06, user: no set words to type): "Add
-    log2(x+1)" when the plan has none, "Leave out log2(x+1)" when it has one. Returns (label, description, request):
-    the request names the plan's own matrix, method, files and next steps, so only the log step changes."""
+def _same_normalization(plan, *, log: str | None = None, batch: str = "") -> str | None:
+    """The request that plans this normalization again with only one thing changed: `log` ("log2p1" or "none") for
+    the log step, or `batch` (2026-12-10) to correct batch effects first ("" keeps the plan's batch step). It names the
+    plan's own matrix, method, files, sheet columns and next steps."""
     decision = plan.decision or {}
     if plan.workflow != "NORMALIZE-EXPRESSION" or not decision.get("normalization_method"):
         return None
     values = {item.field: item.value for item in plan.evidence if item.value}
     if not (matrix := values.get("expression_file") or decision.get("expression_file")):
         return None
-    request = f"Normalize the expression matrix expression_file={matrix} normalization_method={decision['normalization_method']}"
+    request = ((f"Correct batch effects with ComBat-seq{batch.rstrip()}, then normalize" if batch else "Normalize")
+               + f" the expression matrix expression_file={matrix} normalization_method={decision['normalization_method']}")
     for field in ("groups_file", "gene_lengths_file", "batch_file"):
         if values.get(field):
             request += f" {field}={values[field]}"
-    if decision.get("snail_aggregation"):
-        request += f" snail_aggregation={decision['snail_aggregation']}"
+    for field in ("snail_aggregation", "batch_column", "group_column", "batch_condition"):
+        if decision.get(field) and f" {field}=" not in request:
+            request += f" {field}={decision[field]}"
     provided = next((item for item in plan.evidence if item.field == "output_file" and item.status == "provided"), None)
     if provided is not None:
         request += f" output_file={provided.value}"
-    if decision.get("log_transform"):
-        label, request = "Leave out log2(x+1)", request + " log_transform=none"
-        description = "Plans the same normalization without the log step: the matrix stays on its normalized scale."
-    else:
-        label, request = "Add log2(x+1)", request + " log_transform=log2p1"
-        description = ("Plans the same normalization, then takes log2(x+1) of the normalized values; nothing runs "
-                       "until you approve it.")
+    if log:
+        request += f" log_transform={log}"
+    elif decision.get("log_choice") == "asked" and decision.get("log_transform"):
+        request += f" log_transform={decision['log_transform']}"
+    elif decision.get("log_choice") == "declined":
+        request += " log_transform=none"
     from workflow_registry import workflow_name
 
     for action in [decision.get("then_action"), *(decision.get("later_actions") or [])]:
         if action:
             request += f", then run {workflow_name(action)}"
-    request += "." + "".join(f" {name}={value};" for name, value in (decision.get("chain_settings") or {}).items())
-    return label, description, request
+    return request + "." + "".join(f" {name}={value};" for name, value in (decision.get("chain_settings") or {}).items())
+
+
+def log_option_request(plan) -> tuple[str, str, str] | None:
+    """The plan card's one-click log step for a normalization plan (2026-12-06, user: no set words to type): "Add
+    log2(x+1)" when the plan has none, "Leave out log2(x+1)" when it has one. Returns (label, description, request):
+    the request names the plan's own matrix, method, files and next steps, so only the log step changes."""
+    if (plan.decision or {}).get("log_transform"):
+        label, log = "Leave out log2(x+1)", "none"
+        description = "Plans the same normalization without the log step: the matrix stays on its normalized scale."
+    else:
+        label, log = "Add log2(x+1)", "log2p1"
+        description = ("Plans the same normalization, then takes log2(x+1) of the normalized values; nothing runs "
+                       "until you approve it.")
+    request = _same_normalization(plan, log=log)
+    return (label, description, request) if request else None
+
+
+BATCH_OFFER_LABEL = "Correct batches first (ComBat-seq)"
+
+
+def _sheet_batches(plan, task: str) -> tuple[str, str, str] | None:
+    """The sample sheet the request (or the plan's groups file) gives with a batch column, the column, and what the
+    batches explain in the plan's matrix -- or None, also when ComBat-seq could not fit the design (one batch, a
+    one-sample batch, batches confounded with the groups), where correcting is not offered."""
+    from .data.batch_correction import label_column, sheet_columns
+    from .data.normalization import load_normalization_inputs
+    from .data.paths import _resolve_user_path
+
+    decision = plan.decision or {}
+    values = {item.field: item.value for item in plan.evidence if item.value}
+    matrix = values.get("expression_file") or decision.get("expression_file")
+    for sheet in dict.fromkeys(filter(None, (sample_sheet_path(task), values.get("groups_file")))):
+        try:
+            columns = sheet_columns(_resolve_user_path(sheet))
+        except (OSError, ValueError):
+            continue
+        column = label_column(columns, "batch", decision.get("batch_column") or "")[0] if columns else None
+        if not column or not matrix:
+            continue
+        inputs = load_normalization_inputs(
+            matrix, f"{matrix}.batch-check.tsv", values.get("groups_file", ""), decision["normalization_method"],
+            values.get("gene_lengths_file", ""), sheet, column, decision.get("group_column") or "")
+        if inputs.errors or inputs.batches is None:
+            return None
+        sizes = inputs.batches.value_counts().sort_index()
+        found = (f"{Path(sheet).name} column {column!r}: "
+                 + ", ".join(f"{name} {count}" for name, count in list(sizes.items())[:4])
+                 + (" ..." if len(sizes) > 4 else ""))
+        if share := inputs.batch_variance.get("batch_share"):
+            found += f"; batch explains {share:.0%} of the variance (top {inputs.batch_variance['pcs']} PCs)"
+        return sheet, column, found
+    return None
+
+
+def batch_offer(plan, task: str) -> tuple[str, str, str] | None:
+    """The plan card's "Correct batches first" for a normalization the request did not ask to batch-correct, when the
+    request describes samples from several batches or gives a sample sheet with a batch column (2026-12-10, user).
+    Offered with what was found, never run unasked. Returns (label, description, request)."""
+    decision = plan.decision or {}
+    if (plan.workflow != "NORMALIZE-EXPRESSION" or decision.get("batch_file") or decision.get("batch_correction")
+            or _BATCH_NEGATED.search(_words(task))):
+        return None
+    quote = batch_described(task)
+    sheet = _sheet_batches(plan, task) if decision.get("normalization_method") else None
+    if not quote and not sheet:
+        return None
+    method = METHOD_LABELS[decision["normalization_method"]].split(" (")[0]
+    quote = quote if not quote or len(quote) <= 60 else quote[:57] + "..."
+    found = (f'You said "{quote}". ' if quote else "") + (f"{sheet[2]}. " if sheet else "")
+    description = (found + f"Plans ComBat-seq on the raw counts before {method}"
+                   + ("" if sheet else ", asking for each sample's batch") + "; nothing runs until you approve it.")
+    if len(description) > 260:  # the card's limit: the long file or column names go first
+        description = (found[:150].rsplit(" ", 1)[0] + "... " if found else "") + description[len(found):]
+    request = _same_normalization(plan, batch=f" batch_file={sheet[0]} batch_column={sheet[1]}" if sheet else " ")
+    return (BATCH_OFFER_LABEL, description, request) if request else None
+
+
+def batch_first_request(plan, task: str) -> tuple[str, str] | None:
+    """For a workflow plan whose matrix looks like raw counts and whose request describes several batches: the
+    description and request of "Correct batches, then normalize" (beside "Normalize first"; 2026-12-10)."""
+    quote = batch_described(task)
+    request = normalize_first_request(plan)
+    if not quote or not request:
+        return None
+    quote = quote if len(quote) <= 60 else quote[:57] + "..."
+    return (f'You said "{quote}". Corrects batch effects with ComBat-seq on the raw counts (asking for each '
+            f"sample's batch), normalizes, then plans {plan.workflow}; nothing runs until you approve it.",
+            "Correct batch effects with ComBat-seq, then n" + request[1:])
 
 
 def unlogged_normalized_input(plan) -> dict | None:
@@ -533,6 +742,10 @@ def redo_with_log_request(plan) -> str | None:
                          ("gene_lengths_file", record.get("gene_lengths_file")), ("batch_file", batch.get("batch_file"))):
         if value:
             request += f" {field}={_project_path(value)}"
+    if batch.get("batch_file"):  # 2026-12-10: the same sheet columns, and no condition when none was kept
+        request += "".join(f" {field}={batch[field]}" for field in ("batch_column", "group_column") if batch.get(field))
+        if batch.get("condition_kept") is False:
+            request += " batch_condition=none"
     decision = plan.decision or {}
     others = [f"{item.field}={item.value}" for item in plan.evidence
               if item.value and item.field in INPUT_ROLE_FIELDS and item.field not in ("expression_file", "table_file")]

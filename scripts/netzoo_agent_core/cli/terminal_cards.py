@@ -124,6 +124,11 @@ def render_options(card: dict, *, active: int | None = None, color: bool | None 
             entries.append(f"{number}) {step['label']}")
         pointer = "›" if active is not None and active >= len(options) else " "
         lines.append(_style(f"{pointer} Next: " + "   ".join(entries), _DIM if active is None or active < len(options) else _ACCENT, color))
+        if active is not None and active >= len(options) and (step := steps[min(active - len(options), len(steps) - 1)]):
+            # 2026-12-11 (live): what the highlighted step does and why it is offered ("Correct batches first" quotes
+            # the request or the sample sheet's batch column) was only in the desktop's tooltip
+            if step.get("description"):
+                lines.extend(_style(line, _DIM, color) for line in _wrap(f"{step['label']}: {step['description']}", "      "))
     return lines
 
 

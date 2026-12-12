@@ -396,6 +396,38 @@ fn run_with_timeout(root: &Path, token: &str, port: &str) -> Result<Output, Daem
     }
 }
 
+/// The daemon container's state and its recent log, for a diagnostics file.
+/// Read-only `docker compose ps` / `logs`; each bounded so a wedged Docker
+/// cannot hold the export.
+pub fn daemon_report(root: &Path) -> String {
+    let mut report = String::new();
+    for (title, args, seconds) in [
+        ("docker compose ps", vec!["compose", "ps", "--all", "netzoo-daemon"], 10u64),
+        (
+            "docker compose logs (last 400 lines)",
+            vec!["compose", "logs", "--no-color", "--timestamps", "--tail", "400", "netzoo-daemon"],
+            20,
+        ),
+    ] {
+        report.push_str(&format!("\n## {title}\n\n"));
+        let mut command = Command::new(docker_program());
+        command.current_dir(root).args(&args);
+        match run_bounded(command, Duration::from_secs(seconds)) {
+            Ok(Some(output)) => {
+                report.push_str(&String::from_utf8_lossy(&output.stdout));
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                if !stderr.trim().is_empty() {
+                    report.push_str("\n[stderr]\n");
+                    report.push_str(&stderr);
+                }
+            }
+            Ok(None) => report.push_str(&format!("(did not finish within {seconds} s)\n")),
+            Err(error) => report.push_str(&format!("(could not run docker: {error})\n")),
+        }
+    }
+    report
+}
+
 pub fn stop(root: &Path) {
     // Fire and forget. Waiting here held Cmd-Q for as long as Docker took to
     // stop the container (10 s at best, forever if Docker was wedged), which

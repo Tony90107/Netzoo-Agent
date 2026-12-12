@@ -37,8 +37,13 @@ import {
 import { Icon } from "../components/Icon";
 import { Splitter, usePaneSize } from "./Splitter";
 import { Startup } from "./Startup";
-import { commandKey, shortcut } from "./platform";
+import { commandKey, isMac, shortcut } from "./platform";
+import { FileDrop } from "./FileDrop";
+import { windowReport } from "./diagnostics";
+import { exportDiagnostics, inShell as inDesktopShell } from "../transport/shell";
+import { FIND_FOCUS } from "../features/conversation/FindBar";
 import { useAttention } from "./useAttention";
+import { inShell, setZoom, stepZoom, zoomKey, zoomLevel, zoomPercent } from "./zoom";
 
 type LayoutChoice = "auto" | "focus" | "inspector";
 function savedLayout(): LayoutChoice {
@@ -130,6 +135,8 @@ export function App() {
   // The session rendered for the print dialog; hidden on screen.
   const [printText, setPrintText] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const conversationShown = useRef(false);
   const [sessionTags, setSessionTags] = useState<string[]>([]);
   const [sessionModel, setSessionModel] = useState<string>("");
   const [sessionName, setSessionName] = useState("");
@@ -238,9 +245,25 @@ export function App() {
   }, [connect]);
 
   // Shortcuts on the platform's command key (⌘ on macOS, Ctrl on Windows/Linux):
-  // K palette, N new session, 1-4 views, \\ inspector, comma settings, F search.
+  // K palette, N new session, 1-4 views, \\ inspector, comma settings, F search,
+  // and in the desktop shell + / − / 0 zoom (a browser tab zooms on its own).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const zoom = inShell() ? zoomKey(event) : null;
+      if (zoom) {
+        event.preventDefault();
+        const level = zoom === "reset" ? 1 : stepZoom(zoomLevel(), zoom === "in" ? 1 : -1);
+        setZoom(level);
+        setToast(`Zoom ${zoomPercent(level)}`);
+        return;
+      }
+      const searchSessions = () => document.querySelector<HTMLInputElement>(".sl__search input")?.focus();
+      // ⇧⌘F (Ctrl+Shift+F): the session list's search, which ⌘F used to open.
+      if (event.shiftKey && !event.altKey && (isMac() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        searchSessions();
+        return;
+      }
       if (!commandKey(event)) return;
       const views = ["conversation", "outputs", "activity", "guide"] as const;
       const key = event.key.toLowerCase();
@@ -253,7 +276,11 @@ export function App() {
         setLayout(next);
         try { localStorage.setItem("netzoo.layout.view", next); } catch { /* Keep the choice for this window. */ }
       }
-      else if (key === "f") document.querySelector<HTMLInputElement>(".sl__search input")?.focus();
+      else if (key === "f") {
+        // ⌘F finds in the conversation on screen; elsewhere it searches sessions.
+        if (conversationShown.current) { setFindOpen(true); window.dispatchEvent(new Event(FIND_FOCUS)); }
+        else searchSessions();
+      }
       else if (index >= 0 && index < views.length) {
         setShowSettings(false); setViewingSessionId(null); setCompareIds(null); setHistoryOutputPath(null); setOutputReturn(null);
         if (views[index] === "outputs") setOutputPath(undefined);
@@ -274,6 +301,7 @@ export function App() {
   const plan = session.view?.plan ?? null;
   const inspectorVisible = layout === "inspector" || (layout === "auto" && !showSettings && !viewingSessionId && !compareIds && centerTab === "conversation");
   inspectorShown.current = inspectorVisible;
+  conversationShown.current = !showSettings && !viewingSessionId && !compareIds && centerTab === "conversation";
   const openSession = (sessionId: string) => {
     setShowSettings(false); setCompareIds(null); setHistoryOutputPath(null); setOutputReturn(null);
     if (sessionId === session.sessionId) { setViewingSessionId(null); setCenterTab("conversation"); return; }
@@ -315,6 +343,7 @@ export function App() {
       setToast(`Export failed: ${problem instanceof Error ? problem.message : String(problem)}`);
     }
   };
+  const exportDiagnosticsFile = () => exportDiagnostics(windowReport(session, { daemon: phase.config.baseUrl }));
   const canExport = !showSettings && !compareIds;
   const paletteCommands: PaletteCommand[] = [
     { id: "new", group: "Actions", label: "New session…", hint: shortcut("N"), run: () => setNewSessionOpen(true) },
@@ -325,7 +354,17 @@ export function App() {
     { id: "settings", group: "Go to", label: "Settings", hint: shortcut(","), keywords: "preferences provider model key", run: () => openSettings("settings") },
     { id: "environment", group: "Go to", label: "Environment check", keywords: "docker doctor", run: () => openSettings("environment") },
     { id: "inspector", group: "Actions", label: inspectorVisible ? "Hide inspector" : "Show inspector", hint: shortcut("\\"), keywords: "plan panel", run: () => setInspector(!inspectorVisible) },
-    { id: "search", group: "Actions", label: "Search sessions", hint: shortcut("F"), keywords: "find", run: () => setTimeout(() => document.querySelector<HTMLInputElement>(".sl__search input")?.focus(), 0) },
+    ...(inShell() ? [
+      { id: "zoom-in", group: "View", label: "Zoom in", hint: shortcut("+"), keywords: "bigger larger text font size", run: () => { const level = stepZoom(zoomLevel(), 1); setZoom(level); setToast(`Zoom ${zoomPercent(level)}`); } },
+      { id: "zoom-out", group: "View", label: "Zoom out", hint: shortcut("−"), keywords: "smaller text font size", run: () => { const level = stepZoom(zoomLevel(), -1); setZoom(level); setToast(`Zoom ${zoomPercent(level)}`); } },
+      { id: "zoom-reset", group: "View", label: "Actual size", hint: shortcut("0"), keywords: "zoom reset 100% text font size", run: () => { setZoom(1); setToast("Zoom 100%"); } },
+    ] : []),
+    { id: "find", group: "Actions", label: "Find in conversation", hint: shortcut("F"), keywords: "search text", run: () => { showView("conversation"); setFindOpen(true); setTimeout(() => window.dispatchEvent(new Event(FIND_FOCUS)), 0); } },
+    { id: "search", group: "Actions", label: "Search sessions", hint: isMac() ? "⇧⌘F" : "Ctrl+Shift+F", keywords: "find", run: () => setTimeout(() => document.querySelector<HTMLInputElement>(".sl__search input")?.focus(), 0) },
+    { id: "about", group: "Go to", label: "About NetZoo Agent", keywords: "version info", run: () => openSettings("settings") },
+    ...(inDesktopShell() ? [
+      { id: "diagnostics", group: "Actions", label: "Export diagnostics…", keywords: "bug report problem logs help support", run: () => { setToast("Collecting diagnostics…"); exportDiagnosticsFile().then((path) => setToast(`Diagnostics saved to ${path}`)).catch((problem) => setToast(`Export failed: ${problem instanceof Error ? problem.message : String(problem)}`)); } },
+    ] : []),
     ...(canExport ? [
       { id: "export-md", group: "Actions", label: "Export session as Markdown", keywords: "save report download", run: () => void exportSession("md") },
       { id: "export-pdf", group: "Actions", label: "Export session as PDF…", keywords: "print report", run: () => void exportSession("pdf") },
@@ -479,7 +518,7 @@ export function App() {
         <div className="workspace__content">
           {showSettings ? (
             settingsTab === "environment" ? <EnvironmentPane config={phase.config} />
-              : <SettingsView config={phase.config} onClose={() => setShowSettings(false)} />
+              : <SettingsView config={phase.config} onClose={() => setShowSettings(false)} onExportDiagnostics={exportDiagnosticsFile} />
           ) : compareIds ? (
             <CompareView
               config={phase.config}
@@ -530,6 +569,8 @@ export function App() {
               composerFooter={<ModelSwitch config={phase.config} model={session.models?.response ?? sessionModel} busy={session.busy}
                 refusals={session.entries.filter((entry) => entry.kind === "error" && entry.errorType.startsWith("Model")).length}
                 onSwitch={(model) => socket.current?.setModel(model)} />}
+              findOpen={findOpen}
+              onCloseFind={() => setFindOpen(false)}
             />
           </div>
         </div>
@@ -581,6 +622,7 @@ export function App() {
         />
       ) : null}
 
+      <FileDrop onToast={setToast} onShowConversation={() => showView("conversation")} />
       {toast ? <div className="toast" role="status">{toast}<button type="button" aria-label="Dismiss" onClick={() => setToast(null)}>×</button></div> : null}
 
       {printText !== null ? createPortal(<article className="print-sheet"><Markdown>{printText}</Markdown></article>, document.body) : null}

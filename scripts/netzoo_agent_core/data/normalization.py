@@ -104,6 +104,10 @@ class NormalizationInputs:
     lengths: pd.Series | None = None
     batch_path: Path | None = None  # ComBat-seq's sample-to-batch file (2026-12-06)
     batches: pd.Series | None = None
+    # 2026-12-10: the sample-sheet columns read as the batch and the condition, and what the batches explain
+    batch_column: str = ""
+    group_column: str = ""
+    batch_variance: dict = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -193,18 +197,32 @@ def _check_expression(frame: pd.DataFrame, inputs: NormalizationInputs, label: s
     inputs.expression = values
 
 
-def _sample_labels(path: Path, samples: list[str], inputs: NormalizationInputs, kind: str) -> pd.Series | None:
-    """A two-column (sample, <kind>) TSV with no header, as one label per expression sample; None after an error."""
+def _sample_labels(path: Path, samples: list[str], inputs: NormalizationInputs, kind: str,
+                   column: str = "") -> pd.Series | None:
+    """A two-column (sample, <kind>) TSV with no header, or a sample sheet (a header row, samples in the first column)
+    read at its <kind> column (2026-12-10), as one label per expression sample; None after an error."""
+    from .batch_correction import label_column, sheet_columns
+
     errors = inputs.errors
     try:
         table = pd.read_csv(path, sep="\t", header=None, dtype=str)
     except Exception as error:  # noqa: BLE001
         errors.append(f"{kind}s file could not be read as a tab-separated table: {error}")
         return None
-    if table.shape[1] != 2:
+    if (columns := sheet_columns(path)) is not None and str(table.iloc[0, 0]).strip() not in set(samples):
+        # a header row (its first cell is no sample of the matrix) and three or more columns: a sample sheet
+        chosen, problem = label_column(columns, kind, column)
+        if chosen is None:
+            errors.append(f"{kind}s from {path.name}: {problem}")
+            return None
+        table = table.iloc[1:, [0, columns.index(chosen) + 1]].reset_index(drop=True)
+        table.columns = [0, 1]
+        setattr(inputs, f"{kind}_column", chosen)
+        inputs.notes.append(f"{kind}s read from the sample sheet's column {chosen!r} ({path.name})")
+    elif table.shape[1] != 2:
         errors.append(
-            f"{kind}s file must have exactly two tab-separated columns (sample, {kind}) and no header; "
-            f"found {table.shape[1]}."
+            f"{kind}s file must have exactly two tab-separated columns (sample, {kind}) and no header, or be a sample "
+            f"sheet whose first row is a header; found {table.shape[1]} columns and no header."
         )
         return None
     table = table.apply(lambda column: column.str.strip())
@@ -229,8 +247,9 @@ def _sample_labels(path: Path, samples: list[str], inputs: NormalizationInputs, 
     return labels.loc[samples]
 
 
-def _read_groups(path: Path, samples: list[str], inputs: NormalizationInputs, snail: bool = True) -> None:
-    groups = _sample_labels(path, samples, inputs, "group")
+def _read_groups(path: Path, samples: list[str], inputs: NormalizationInputs, snail: bool = True,
+                 column: str = "") -> None:
+    groups = _sample_labels(path, samples, inputs, "group", column)
     if groups is None:
         return
     if not snail:  # kept as ComBat-seq's condition only (2026-12-06)
@@ -259,29 +278,34 @@ def _read_groups(path: Path, samples: list[str], inputs: NormalizationInputs, sn
     inputs.groups = groups
 
 
-def _read_batches(path: Path, frame: pd.DataFrame, inputs: NormalizationInputs, method: str) -> None:
-    """ComBat-seq's batches, its condition (the groups file) and the design checks sva would stop on."""
-    from .batch_correction import batch_design_problems, non_integer_problem
+def _read_batches(path: Path, frame: pd.DataFrame, inputs: NormalizationInputs, method: str,
+                  batch_column: str = "", group_column: str = "") -> None:
+    """ComBat-seq's batches, its condition (the groups file) and the design checks sva would stop on; then how much of
+    the samples' variation the batches explain before any correction (2026-12-10)."""
+    from .batch_correction import batch_design_problems, batch_variance, non_integer_problem, variance_line
 
     if problem := non_integer_problem(frame):
         inputs.errors.append(problem)
         return
     samples = list(frame.columns)
-    batches = _sample_labels(path, samples, inputs, "batch")
+    batches = _sample_labels(path, samples, inputs, "batch", batch_column)
     if batches is None:
         return
     if inputs.groups_path is not None and method != "snail":
-        _read_groups(inputs.groups_path, samples, inputs, snail=False)
+        _read_groups(inputs.groups_path, samples, inputs, snail=False, column=group_column)
         inputs.notes.append(f"the groups file is ComBat-seq's condition to keep; {METHOD_LABELS[method]} does not "
                             "read it.")
     elif inputs.groups_path is not None:
-        _read_groups(inputs.groups_path, samples, inputs)
+        _read_groups(inputs.groups_path, samples, inputs, column=group_column)
     if inputs.errors:
         return
     errors, notes = batch_design_problems(batches, inputs.groups)
     inputs.errors.extend(errors)
     inputs.notes.extend(notes)
     inputs.batches = batches
+    if not errors and (variance := batch_variance(frame, batches, inputs.groups)):
+        inputs.batch_variance = variance
+        inputs.notes.append("before correction: " + variance_line(variance))
 
 
 def _read_lengths(path: Path, genes: list[str], inputs: NormalizationInputs) -> None:
@@ -329,6 +353,8 @@ def load_normalization_inputs(
     method: str = "snail",
     lengths_file: str = "",
     batch_file: str = "",
+    batch_column: str = "",
+    group_column: str = "",
 ) -> NormalizationInputs:
     """Read and check the expression matrix, SNAIL's optional groups file, FPKM's gene-lengths file and ComBat-seq's
     batch file (with a batch file, the groups file is ComBat-seq's condition to keep, under any method)."""
@@ -380,7 +406,7 @@ def load_normalization_inputs(
     if method == "fpkm":
         _read_lengths(lengths_path, list(frame.index), inputs)
     if batch_path is not None:  # reads the groups file too (ComBat-seq's condition, and SNAIL's groups)
-        _read_batches(batch_path, frame, inputs, method)
+        _read_batches(batch_path, frame, inputs, method, batch_column, group_column)
         if method == "snail" and groups_path is None and not inputs.errors:
             inputs.notes.append("no groups file: all samples form one group, so the result is a quantile "
                                 "normalization; give a sample-to-group file (tissue or condition) for SNAIL's "
@@ -398,7 +424,7 @@ def load_normalization_inputs(
             "group-aware smoothing."
         )
     else:
-        _read_groups(groups_path, list(frame.columns), inputs)
+        _read_groups(groups_path, list(frame.columns), inputs, column=group_column)
     return inputs
 
 
@@ -411,6 +437,8 @@ def normalization_input_report(
     lengths_file: str = "",
     log_transform: str = "",
     batch_file: str = "",
+    batch_column: str = "",
+    group_column: str = "",
 ) -> tuple[str, bool, NormalizationInputs]:
     """A report of the input checks, whether they passed, and the loaded inputs."""
     if method not in NORMALIZATION_METHODS:
@@ -425,7 +453,8 @@ def normalization_input_report(
     if log_transform not in ("", "none", *LOG_TRANSFORMS):
         lines.append(f"- error: log transform must be one of none, {', '.join(LOG_TRANSFORMS)}; got {log_transform!r}.")
         return "\n".join(lines), False, NormalizationInputs()
-    inputs = load_normalization_inputs(expression_file, output_file, groups_file, method, lengths_file, batch_file)
+    inputs = load_normalization_inputs(expression_file, output_file, groups_file, method, lengths_file, batch_file,
+                                       batch_column, group_column)
     if inputs.batch_path is not None:
         lines.append(f"- first: ComBat-seq batch correction of the raw counts, then the normalization (batch file: {inputs.batch_path})")
     if inputs.expression_path is not None:

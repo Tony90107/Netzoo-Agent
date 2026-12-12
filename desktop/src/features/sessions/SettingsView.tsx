@@ -15,6 +15,8 @@ import { MemoryView } from "./MemoryView";
 import { NotificationSettings } from "./NotificationSettings";
 import { ProviderSettings } from "./ProviderSettings";
 import { TimeZoneSettings } from "./TimeZoneSettings";
+import { ZoomSettings } from "./ZoomSettings";
+import { AboutSettings } from "./AboutSettings";
 
 function Group({ title, rows }: { title: string; rows: [string, string][] }) {
   return (
@@ -34,7 +36,12 @@ function Group({ title, rows }: { title: string; rows: [string, string][] }) {
   );
 }
 
-export function SettingsView({ config, onClose }: { config: DaemonConfig; onClose: () => void }) {
+export function SettingsView({ config, onClose, onExportDiagnostics }: {
+  config: DaemonConfig;
+  onClose: () => void;
+  /** Writes the diagnostics file and returns its path (desktop only). */
+  onExportDiagnostics?: () => Promise<string>;
+}) {
   const [settings, setSettings] = useState<EffectiveSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,10 +60,12 @@ export function SettingsView({ config, onClose }: { config: DaemonConfig; onClos
         </button>
       </header>
       <div className="pane__scroll set">
+        <ZoomSettings />
         <TimeZoneSettings />
         <NotificationSettings />
         <ProviderSettings config={config} onSaved={() => readSettings(config).then(setSettings).catch(() => undefined)} />
         <MemoryView config={config} />
+        <AboutSettings onExportDiagnostics={onExportDiagnostics} />
         {error ? <div className="fv__error">{error}</div> : null}
         {settings ? (
           <>

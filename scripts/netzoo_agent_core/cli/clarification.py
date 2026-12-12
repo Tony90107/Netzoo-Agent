@@ -334,6 +334,10 @@ def input_choice(plan: WorkflowPlan, assignments: dict[str, str]) -> InputConfir
         if method not in allowed:
             raise ClarificationInputError("Choose one of: " + ", ".join(allowed) + ".")
         assignments = {**assignments, "normalization_method": method}
+    if (decision.action == "normalize_expression" and decision.batch_correction
+            and assignments.get("groups_file", "").strip().casefold() in {"none", "no condition", "no groups"}):
+        # 2026-12-10: ComBat-seq's condition question answered "none": correct with no condition kept.
+        assignments = {**{k: v for k, v in assignments.items() if k != "groups_file"}, "batch_condition": "none"}
     chosen = {name: value for name, value in assignments.items() if name in INPUT_ROLE_FIELDS}
     settings = {name: value for name, value in assignments.items()
                 if name not in INPUT_ROLE_FIELDS and name in TaskDecision.model_fields}

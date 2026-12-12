@@ -108,9 +108,11 @@ def _assemble_workflow_plan(
                 question = f"{toy_note}\n\n{question}"
             if decision.action == "normalize_expression" and decision.reason:
                 question = f"{decision.reason}\n\n{question}"  # the method, named before the inputs (2026-11-12)
-            batch = next((item.reason for item in evidence if item.field in ("batch_file", "metadata_file")
-                          and item.status == "missing"), None)
-            if batch:  # ComBat-seq without a batch file, colouring without a metadata table: what the file holds
+            batch = "\n\n".join(item.reason for item in evidence if item.status == "missing" and (
+                item.field in ("batch_file", "metadata_file")
+                or item.field == "groups_file" and decision.action == "normalize_expression"
+                and decision.batch_correction))
+            if batch:  # ComBat-seq without a batch file or a condition, colouring without a metadata table
                 question = question.replace("\n\nPlease provide", f"\n\n{batch}\n\nPlease provide", 1)
         return WorkflowPlan(
             workflow=workflow,

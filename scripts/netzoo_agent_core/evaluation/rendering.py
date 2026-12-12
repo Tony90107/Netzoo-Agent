@@ -257,8 +257,13 @@ def render_compact_execution_response(
             }.get(choice.get("source"), "")
             if (plan.decision or {}).get("batch_file"):  # 2026-12-06: ComBat-seq first, on the raw counts
                 kept = any(item.field == "groups_file" for item in input_evidence)
+                chose_none = (plan.decision or {}).get("batch_condition") == "none"
+                column = (plan.decision or {}).get("batch_column") or _sheet_batch_column(plan.decision["batch_file"])
                 lines.append("- First: ComBat-seq (sva) batch correction of the raw counts"
+                             + (f" (batches from the sheet's column {column!r})" if column else "")
                              + (", keeping the groups file as the biological condition" if kept else
+                                ", with no condition kept, as you chose: every difference between batches is "
+                                "removed, even one that is biological" if chose_none else
                                 ", with no condition kept: every difference between batches is removed, even one "
                                 "that is biological; give a groups file (sample, group) to keep it")
                              + f"; {METHOD_LABELS[chosen].split(' (')[0]} then normalizes its adjusted counts.")
@@ -319,6 +324,8 @@ def render_compact_execution_response(
         lines.append("○ Command preview ready; no analysis was executed.")
     else:
         lines.append("✓ The workflow completed successfully.")
+        if plan.workflow == "NORMALIZE-EXPRESSION" and (diagnostic := _batch_diagnostic(plan)):
+            lines.append(f"- Batch diagnostic: {diagnostic}.")  # 2026-12-11 (live): the record's numbers, shown
 
     warnings = list(
         dict.fromkeys(warning for item in results for warning in item.warnings)
@@ -442,3 +449,33 @@ def render_input_confirmation_response(plan: WorkflowPlan) -> str:
         plan.question or "Are these the files you want to use? [y/N]",
     ]
     return "\n".join(lines)
+
+
+def _sheet_batch_column(path: str) -> str | None:
+    """The batch column a sample sheet given as the batch file is read at, when it picks one by name (2026-12-11)."""
+    from ..data.batch_correction import label_column, sheet_columns
+    from ..data.paths import _resolve_user_path
+
+    try:
+        columns = sheet_columns(_resolve_user_path(path))
+    except (OSError, ValueError):
+        return None
+    return label_column(columns, "batch")[0] if columns else None
+
+
+def _batch_diagnostic(plan) -> str:
+    """What the batches explained before and after ComBat-seq, read from the run's record (2026-12-11)."""
+    import json
+
+    from ..data.batch_correction import variance_line
+    from ..data.normalization import normalization_record_path
+
+    output = next((item.value for item in plan.evidence if item.field == "output_file" and item.value), None)
+    if not output or not (plan.decision or {}).get("batch_file"):
+        return ""
+    try:
+        record = json.loads(normalization_record_path(_resolve_user_path(output)).read_text())
+    except (OSError, ValueError):
+        return ""
+    batch = record.get("batch_correction") or {}
+    return variance_line(batch.get("variance_before") or {}, batch.get("variance_after"))

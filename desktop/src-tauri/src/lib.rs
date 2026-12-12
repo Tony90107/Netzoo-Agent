@@ -6,6 +6,7 @@
 //! launch.
 
 mod docker;
+mod window_state;
 
 use std::sync::Mutex;
 
@@ -134,15 +135,7 @@ fn resolve_output(root: &std::path::Path, path: &str) -> Result<std::path::PathB
 /// spreadsheet. Paths arrive project-relative, like every path on the wire.
 #[tauri::command]
 fn open_output_file(daemon: State<'_, Daemon>, path: String, reveal: bool) -> Result<(), String> {
-    let root = match daemon
-        .root
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()
-    {
-        Some(root) => root,
-        None => docker::project_root().map_err(|fault| format!("{} {}", fault.message, fault.remedy))?,
-    };
+    let root = current_root(&daemon)?;
     let target = resolve_output(&root, &path)?;
     #[cfg(target_os = "macos")]
     let result = {
@@ -199,15 +192,9 @@ fn export_stem(stem: Option<String>) -> String {
     if cleaned.is_empty() { "netzoo-run".into() } else { cleaned }
 }
 
-#[tauri::command]
-fn export_run_log(contents: String, format: String, stem: Option<String>) -> Result<String, String> {
+/// Write a new file in the person's Downloads folder; never overwrites one.
+fn write_download(contents: &str, stem: &str, format: &str) -> Result<std::path::PathBuf, String> {
     use std::io::Write;
-    if !matches!(format.as_str(), "txt" | "json" | "md") || contents.len() > 20_000_000 {
-        return Err(
-            "Exports must be text, JSON or Markdown and smaller than 20 MB. Filter the log before exporting."
-                .into(),
-        );
-    }
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .ok_or("Could not find your Downloads directory.")?;
@@ -216,7 +203,7 @@ fn export_run_log(contents: String, format: String, stem: Option<String>) -> Res
         return Err("Your Downloads directory is unavailable. Use Copy matches instead.".into());
     }
     let short = uuid::Uuid::new_v4().simple().to_string();
-    let path = directory.join(format!("{}-{}.{}", export_stem(stem), &short[..8], format));
+    let path = directory.join(format!("{}-{}.{}", stem, &short[..8], format));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -224,7 +211,278 @@ fn export_run_log(contents: String, format: String, stem: Option<String>) -> Res
         .map_err(|error| error.to_string())?;
     file.write_all(contents.as_bytes())
         .map_err(|error| error.to_string())?;
+    Ok(path)
+}
+
+#[tauri::command]
+fn export_run_log(contents: String, format: String, stem: Option<String>) -> Result<String, String> {
+    if !matches!(format.as_str(), "txt" | "json" | "md") || contents.len() > 20_000_000 {
+        return Err(
+            "Exports must be text, JSON or Markdown and smaller than 20 MB. Filter the log before exporting."
+                .into(),
+        );
+    }
+    let path = write_download(&contents, &export_stem(stem), &format)?;
     Ok(format!("Saved to {}", path.display()))
+}
+
+/// The project folder the daemon container sees as /work.
+fn current_root(daemon: &Daemon) -> Result<std::path::PathBuf, String> {
+    match daemon
+        .root
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+    {
+        Some(root) => Ok(root),
+        None => docker::project_root().map_err(|fault| format!("{} {}", fault.message, fault.remedy)),
+    }
+}
+
+/// A path inside the project, as the project-relative, `/`-separated form the
+/// agent reads ("data/x.csv"); None when it lies outside (after symlinks).
+fn project_relative(root: &std::path::Path, path: &std::path::Path) -> Option<String> {
+    let root = root.canonicalize().ok()?;
+    let target = path.canonicalize().ok()?;
+    let relative = target.strip_prefix(&root).ok()?;
+    let parts: Vec<String> = relative
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if parts.is_empty() {
+        return Some(".".into());
+    }
+    Some(parts.join("/"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DroppedPath {
+    path: String,
+    name: String,
+    /// Project-relative path, or None when NetZoo cannot see the file.
+    relative: Option<String>,
+    is_dir: bool,
+    exists: bool,
+}
+
+/// Where files dragged onto the window sit relative to the project.
+#[tauri::command]
+fn locate_dropped(daemon: State<'_, Daemon>, paths: Vec<String>) -> Result<Vec<DroppedPath>, String> {
+    let root = current_root(&daemon)?;
+    Ok(paths
+        .into_iter()
+        .take(50)
+        .map(|path| {
+            let target = std::path::PathBuf::from(&path);
+            DroppedPath {
+                name: target
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.clone()),
+                relative: project_relative(&root, &target),
+                is_dir: target.is_dir(),
+                exists: target.exists(),
+                path,
+            }
+        })
+        .collect())
+}
+
+/// Copies larger than this are refused: a mistaken drop of a whole disk
+/// should not fill the project folder.
+const IMPORT_LIMIT_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+
+fn tree_size(path: &std::path::Path, total: &mut u64) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if meta.is_dir() {
+        for entry in std::fs::read_dir(path)? {
+            tree_size(&entry?.path(), total)?;
+            if *total > IMPORT_LIMIT_BYTES {
+                return Ok(());
+            }
+        }
+    } else {
+        *total += meta.len();
+    }
+    Ok(())
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(from)?;
+    if meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if meta.is_dir() {
+        std::fs::create_dir(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else {
+        std::fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+/// A name in `dir` that is not taken yet: `x.csv`, then `x-2.csv`, `x-3.csv`...
+fn free_name(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let candidate = dir.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem.to_string(), format!(".{extension}")),
+        _ => (name.to_string(), String::new()),
+    };
+    (2..)
+        .map(|n| dir.join(format!("{stem}-{n}{extension}")))
+        .find(|path| !path.exists())
+        .expect("an unused name")
+}
+
+/// Copy a file or folder from outside the project into `data/imported/`, so
+/// the agent (which sees only the project) can read it. The original is left
+/// where it was. Only ever called after the person pressed "Copy into project".
+#[tauri::command]
+async fn import_into_project(daemon: State<'_, Daemon>, path: String) -> Result<String, String> {
+    let root = current_root(&daemon)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = std::path::PathBuf::from(&path);
+        if path.chars().any(char::is_control) || !source.is_absolute() || !source.exists() {
+            return Err(format!("This file no longer exists: {path}"));
+        }
+        if let Some(relative) = project_relative(&root, &source) {
+            return Ok(relative);
+        }
+        let mut total = 0;
+        tree_size(&source, &mut total).map_err(|error| error.to_string())?;
+        if total > IMPORT_LIMIT_BYTES {
+            return Err("This is larger than 10 GB. Move it into the project's data folder in Finder or Explorer instead.".into());
+        }
+        let name = source
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .ok_or("This path has no file name.")?;
+        let directory = root.join("data").join("imported");
+        std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        let target = free_name(&directory, &name);
+        if let Err(error) = copy_tree(&source, &target) {
+            let _ = if target.is_dir() { std::fs::remove_dir_all(&target) } else { std::fs::remove_file(&target) };
+            return Err(format!("Copy failed: {error}"));
+        }
+        project_relative(&root, &target).ok_or_else(|| "The copy is not inside the project.".into())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppInfo {
+    name: String,
+    version: String,
+    tauri_version: String,
+    os: String,
+    arch: String,
+    project_root: Option<String>,
+}
+
+fn collect_app_info(app: &tauri::AppHandle, daemon: &Daemon) -> AppInfo {
+    let package = app.package_info();
+    AppInfo {
+        name: package.name.clone(),
+        version: package.version.to_string(),
+        tauri_version: tauri::VERSION.to_string(),
+        os: format!("{} {}", std::env::consts::OS, std::env::consts::FAMILY),
+        arch: std::env::consts::ARCH.to_string(),
+        project_root: current_root(daemon).ok().map(|root| root.display().to_string()),
+    }
+}
+
+#[tauri::command]
+fn app_info(app: tauri::AppHandle, daemon: State<'_, Daemon>) -> AppInfo {
+    collect_app_info(&app, &daemon)
+}
+
+/// Blank out the session token and anything shaped like a provider key.
+fn redact(text: &str, token: &str) -> String {
+    let mut text = if token.is_empty() { text.to_string() } else { text.replace(token, "[token]") };
+    for prefix in ["sk-or-", "sk-ant-", "sk-proj-", "sk-"] {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some(index) = rest.find(prefix) {
+            out.push_str(&rest[..index]);
+            let tail = &rest[index..];
+            let length = tail
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                .unwrap_or(tail.len());
+            if length >= prefix.len() + 16 {
+                out.push_str("[key]");
+            } else {
+                out.push_str(&tail[..length]);
+            }
+            rest = &tail[length..];
+        }
+        out.push_str(rest);
+        text = out;
+    }
+    text
+        .lines()
+        .map(|line| match line.find("API_KEY=") {
+            Some(index) => format!("{}API_KEY=[key]", &line[..index]),
+            None => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// One text file for someone helping with a problem: app and system versions,
+/// the environment check, the daemon container's state and recent log, and
+/// what the window reports about itself (never the conversation text).
+#[tauri::command]
+async fn export_diagnostics(
+    app: tauri::AppHandle,
+    daemon: State<'_, Daemon>,
+    report: String,
+) -> Result<String, String> {
+    let info = collect_app_info(&app, &daemon);
+    let token = daemon.token.clone();
+    let root = current_root(&daemon).ok();
+    let report: String = report.chars().take(200_000).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut text = String::from("# NetZoo Agent diagnostics\n\n");
+        text.push_str(&format!(
+            "app: {} {}\ntauri: {}\nsystem: {} ({})\nproject: {}\n",
+            info.name,
+            info.version,
+            info.tauri_version,
+            info.os,
+            info.arch,
+            info.project_root.as_deref().unwrap_or("(not found)"),
+        ));
+        text.push_str("\n## Environment check\n\n");
+        for check in docker::environment_checks() {
+            text.push_str(&format!("- [{}] {}: {}", check.status, check.label, check.detail));
+            if !check.remedy.is_empty() {
+                text.push_str(&format!(" -> {}", check.remedy));
+            }
+            text.push('\n');
+        }
+        if let Some(root) = root {
+            text.push_str(&docker::daemon_report(&root));
+        }
+        text.push_str("\n## Window\n\n");
+        text.push_str(&report);
+        text.push('\n');
+        let path = write_download(&redact(&text, &token), "netzoo-diagnostics", "txt")?;
+        Ok(path.display().to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Tell the person a turn finished or needs them while the window is in the
@@ -336,6 +594,37 @@ mod tests {
     }
 
     #[test]
+    fn diagnostics_hide_the_token_and_keys() {
+        // The fake key is assembled at run time so the publish scan does not take it for a real one.
+        let key = format!("sk-or-v1-{}", "0123456789abcdef0123");
+        let text = format!("token abc123token here\nkey {key} end\nOPENROUTER_API_KEY=secret\nsk-short stays");
+        let out = redact(&text, "abc123token");
+        assert!(!out.contains("abc123token"));
+        assert!(!out.contains("0123456789abcdef"));
+        assert!(!out.contains("secret"));
+        assert!(out.contains("[token]") && out.contains("[key]"));
+        assert!(out.contains("sk-short stays"));
+    }
+
+    #[test]
+    fn dropped_paths_inside_the_project_become_relative() {
+        let root = std::env::temp_dir().join(format!("netzoo-drop-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(root.join("data/sub")).unwrap();
+        std::fs::write(root.join("data/sub/x.csv"), "a").unwrap();
+        let outside = std::env::temp_dir().join(format!("netzoo-out-{}.csv", uuid::Uuid::new_v4().simple()));
+        std::fs::write(&outside, "b").unwrap();
+        assert_eq!(project_relative(&root, &root.join("data/sub/x.csv")).as_deref(), Some("data/sub/x.csv"));
+        assert_eq!(project_relative(&root, &root.join("data/../data/sub")).as_deref(), Some("data/sub"));
+        assert_eq!(project_relative(&root, &outside), None);
+        // A free name never overwrites.
+        std::fs::write(root.join("data/x.csv"), "c").unwrap();
+        assert_eq!(free_name(&root.join("data"), "x.csv"), root.join("data/x-2.csv"));
+        assert_eq!(free_name(&root.join("data"), "new"), root.join("data/new"));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&outside);
+    }
+
+    #[test]
     fn export_names_keep_only_safe_characters() {
         assert_eq!(export_stem(None), "netzoo-run");
         assert_eq!(export_stem(Some("../PCA on 40 tumours!".into())), "PCA-on-40-tumours");
@@ -347,6 +636,7 @@ mod tests {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .manage(window_state::Tracked::default())
         .manage(Daemon {
             token: mint_token(),
             port: configured_port(),
@@ -362,7 +652,11 @@ pub fn run() {
             export_run_log,
             notify_attention,
             clear_attention,
-            print_page
+            print_page,
+            locate_dropped,
+            import_into_project,
+            app_info,
+            export_diagnostics
         ])
         .setup(|app| {
             // Without an application menu, macOS never delivers Cmd-C/V/X or
@@ -372,9 +666,18 @@ pub fn run() {
             // one would add a File/Edit/View bar across the top of the window.
             #[cfg(target_os = "macos")]
             app.set_menu(tauri::menu::Menu::default(app.handle())?)?;
-            #[cfg(not(target_os = "macos"))]
-            let _ = app;
+            // The window starts hidden (tauri.conf.json) so it appears once,
+            // already at its saved place, instead of jumping there.
+            if let Some(window) = app.get_webview_window("main") {
+                window_state::restore(&window);
+                let _ = window.show();
+            }
             Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => window_state::track(window),
+            tauri::WindowEvent::CloseRequested { .. } => window_state::save(window.app_handle()),
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("failed to start the NetZoo Agent window")
@@ -384,6 +687,7 @@ pub fn run() {
             // Apple Event) tears the process down without ever emitting
             // WindowEvent::Destroyed, which left the daemon running.
             if matches!(event, tauri::RunEvent::Exit) {
+                window_state::save(handle);
                 shutdown_daemon(handle);
             }
         });

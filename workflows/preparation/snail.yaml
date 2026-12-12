@@ -5,8 +5,8 @@ workflow: NORMALIZE-EXPRESSION
 action: normalize_expression
 description: Normalize a raw gene-by-sample count matrix with SNAIL (smooth quantile, PySNAIL), RLE, TMM, quantile or FPKM.
 required_inputs: [expression_file, output_file]
-optional_inputs: [groups_file, snail_aggregation, normalization_method, gene_lengths_file, log_transform, log_choice, batch_file]
-defaults: {groups_file: "", snail_aggregation: median, normalization_method: snail, gene_lengths_file: "", log_transform: "", log_choice: "", batch_file: ""}
+optional_inputs: [groups_file, snail_aggregation, normalization_method, gene_lengths_file, log_transform, log_choice, batch_file, batch_column, group_column]
+defaults: {groups_file: "", snail_aggregation: median, normalization_method: snail, gene_lengths_file: "", log_transform: "", log_choice: "", batch_file: "", batch_column: "", group_column: ""}
 produces: [normalized expression matrix, "<output>.normalization.json"]
 conventions:
   - Every method takes raw read counts (advisor decision, 2026-11-11); TPM, FPKM, CPM, log values and microarray intensities are refused (R8).
@@ -16,6 +16,7 @@ conventions:
   - FPKM needs a gene-lengths file (gene, length).
   - "batch_file (sample, batch): ComBat-seq (sva) corrects batch effects on the raw counts first, keeping the groups file as the condition; the method then normalizes its adjusted counts. Order: ComBat-seq, normalization, optional log."
   - ComBat-seq needs at least two batches, at least two samples in each, and groups not confounded with batch.
+  - "The batch and groups files may be one sample sheet (a header row, samples in the first column): batch_column and group_column name its columns, else the one column named as a batch (batch, run, plate, lane, center, site) or a condition (group, condition, treatment, status, disease) is read."
   - "log_transform: log2p1 takes log2(x+1) (what a plain log(x+1) means), log1p the natural log(x+1), of the normalized values, after any method; empty means none."
 input_checks:
   - text: "at least two samples are required for between-sample normalization."

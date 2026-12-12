@@ -40,28 +40,27 @@ def main() -> int:
     parser.add_argument("-l", "--lengths", default="", help="gene-lengths file (FPKM only)")
     parser.add_argument("-b", "--batch", default="", help="sample-to-batch file: ComBat-seq first (2026-12-06)")
     parser.add_argument("-g", "--groups", default="", help="ComBat-seq's condition to keep (with --batch only)")
+    parser.add_argument("--batch-column", default="", help="the sample sheet's batch column (with --batch)")
+    parser.add_argument("--group-column", default="", help="the sample sheet's condition column (with --groups)")
     parser.add_argument("--log-transform", default="", choices=("", *LOG_TRANSFORMS),
                         help="take log(x+1) (log1p) or log2(x+1) (log2p1) of the normalized values")
     args = parser.parse_args()
 
     inputs = load_normalization_inputs(args.expression, args.output, args.groups if args.batch else "", args.method,
-                                       args.lengths, args.batch)
+                                       args.lengths, args.batch, args.batch_column, args.group_column)
     if inputs.errors:
         for error in inputs.errors:
             print(f"error: {error}", file=sys.stderr)
         return 2
     batch_record, batch_summary = None, ""
     if inputs.batches is not None:  # ComBat-seq on the raw counts; the method normalizes its adjusted counts
-        from netzoo_agent_core.data.batch_correction import run_combat_seq
+        from netzoo_agent_core.data.batch_correction import correct_batches
 
         try:
-            inputs.expression, batch_record, batch_summary = run_combat_seq(inputs.expression, inputs.batches,
-                                                                            inputs.groups)
+            batch_record, batch_summary = correct_batches(inputs, checksum)
         except RuntimeError as error:
             print(f"error: ComBat-seq failed: {error}", file=sys.stderr)
             return 2
-        batch_record.update({"batch_file": str(inputs.batch_path), "batch_sha256": checksum(inputs.batch_path),
-                             "groups_file": str(inputs.groups_path) if inputs.groups_path else None})
 
     output = inputs.output_path
     output.parent.mkdir(parents=True, exist_ok=True)
