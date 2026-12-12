@@ -89,8 +89,9 @@ cd Netzoo-Agent
 
 The first build takes **tens of minutes**, mostly spent downloading dependencies. Later builds are cached.
 
-To skip the build, pull the image of a [release](https://github.com/Tony90107/Netzoo-Agent/releases)
-before running `./setup`, and give it the name the app uses (replace `0.1.0` with the release's version):
+On an Intel or AMD (x86_64) machine you can skip the build: pull the image of a
+[release](https://github.com/Tony90107/Netzoo-Agent/releases) before running `./setup`, and give it the name the
+app uses (replace `0.1.0` with the release's version). Released images are x86_64 only; on Apple Silicon, build.
 
 ```bash
 docker pull ghcr.io/tony90107/netzoo-agent:0.1.0
