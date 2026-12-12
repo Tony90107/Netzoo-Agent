@@ -1,5 +1,7 @@
 # NetZoo Agent
 
+[![check](https://github.com/Tony90107/Netzoo-Agent/actions/workflows/check.yml/badge.svg)](https://github.com/Tony90107/Netzoo-Agent/actions/workflows/check.yml)
+
 An LLM agent that turns a plain-language research request into a validated, reproducible
 [netZooPy](https://github.com/netZoo/netZooPy) gene-regulatory-network analysis.
 
@@ -86,6 +88,14 @@ cd Netzoo-Agent
 3. Builds the `netzoo_agent:latest` image, about 10 GB.
 
 The first build takes **tens of minutes**, mostly spent downloading dependencies. Later builds are cached.
+
+To skip the build, pull the image of a [release](https://github.com/Tony90107/Netzoo-Agent/releases)
+before running `./setup`, and give it the name the app uses (replace `0.1.0` with the release's version):
+
+```bash
+docker pull ghcr.io/tony90107/netzoo-agent:0.1.0
+docker tag ghcr.io/tony90107/netzoo-agent:0.1.0 netzoo_agent:latest
+```
 
 ### 3. Start the app
 
@@ -285,7 +295,11 @@ docker run --rm -v "$PWD":/work -w /work \
   netzoo_agent:test python -m pytest -q tests
 ```
 
-Front-end tests: `cd desktop && npm ci && npm test`.
+Front-end tests: `cd desktop && npm ci && npm test`; the desktop app's Rust tests:
+`cargo test --manifest-path desktop/src-tauri/Cargo.toml`. `make check` runs all of these.
+
+GitHub runs the same checks on every pull request, on Linux, Windows and macOS, and builds each
+release. [docs/CI_CD.md](docs/CI_CD.md) describes how.
 
 Comments in the code sometimes cite a research-log entry (`docs/research-log/...`). Those logs
 are the author's experiment records and are not part of this repository.
