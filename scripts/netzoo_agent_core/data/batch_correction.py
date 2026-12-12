@@ -27,9 +27,117 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-__all__ = ["COMBAT_LABEL", "batch_design_problems", "non_integer_problem", "run_combat_seq"]
+__all__ = ["COMBAT_LABEL", "batch_design_problems", "non_integer_problem", "run_combat_seq", "label_column",
+           "sheet_columns", "batch_variance", "variance_line", "correct_batches", "BATCH_COLUMN_NAMES", "GROUP_COLUMN_NAMES"]
 
 COMBAT_LABEL = "ComBat-seq (sva)"
+
+# A sample sheet (2026-12-10, user): a table with a header row, the sample names in its first column and one column per
+# sample property. The batch and the condition are read from the column the request names, else from the one column
+# whose header is a batch word (or a condition word): never guessed from the values.
+BATCH_COLUMN_NAMES = frozenset({
+    "batch", "batches", "batchid", "seqbatch", "sequencingbatch", "librarybatch", "processingbatch", "run", "runid",
+    "seqrun", "sequencingrun", "plate", "plateid", "lane", "flowcell", "center", "centre", "site", "lab",
+})
+GROUP_COLUMN_NAMES = frozenset({
+    "group", "groups", "condition", "conditions", "treatment", "status", "disease", "diseasestatus", "phenotype",
+    "tissue", "celltype", "genotype", "class",
+})
+
+
+def _column_key(name: str) -> str:
+    return "".join(ch for ch in str(name).casefold() if ch.isalnum())
+
+
+def sheet_columns(path: Path) -> list[str] | None:
+    """The property columns of a sample sheet (a header row and three or more columns; the first holds the samples),
+    or None for any other file, including the plain two-column (sample, label) file with no header."""
+    try:
+        table = pd.read_csv(path, sep="\t", header=None, dtype=str, nrows=1)
+    except Exception:  # noqa: BLE001
+        return None
+    if table.shape[1] < 3:
+        return None
+    return [str(value).strip() for value in table.iloc[0, 1:]]
+
+
+def label_column(columns: list[str], kind: str, named: str = "") -> tuple[str | None, str]:
+    """The sheet column holding the batch (kind "batch") or the condition (kind "group"), and why none when none:
+    the column the request names, else the one column whose header is a batch (condition) word."""
+    if named:
+        found = [column for column in columns if _column_key(column) == _column_key(named)]
+        if found:
+            return found[0], ""
+        return None, f"the sample sheet has no column {named!r} (columns: {', '.join(columns)})."
+    words = BATCH_COLUMN_NAMES if kind == "batch" else GROUP_COLUMN_NAMES
+    found = [column for column in columns if _column_key(column) in words]
+    if len(found) == 1:
+        return found[0], ""
+    setting = "batch_column" if kind == "batch" else "group_column"
+    if found:
+        return None, (f"the sample sheet has several {kind} columns ({', '.join(found)}); name the one to use "
+                      f"({setting}=<column>).")
+    return None, (f"no column of the sample sheet is named as a {kind} column (columns: {', '.join(columns)}); name "
+                  f"the one to use ({setting}=<column>).")
+
+
+def batch_variance(counts: pd.DataFrame, batches: pd.Series, groups: pd.Series | None = None,
+                   n_pcs: int = 5) -> dict:
+    """How much of the samples' variation lines up with batch (and with the groups) along the top principal
+    components of log2(CPM + 1): for each component, the share of variance it carries times the R^2 of a one-way
+    ANOVA of its scores on the labels, summed. A diagnostic of what the batches explain, not a test."""
+    values = counts.to_numpy(dtype=float)
+    depth = values.sum(axis=0)
+    depth[depth == 0] = 1.0
+    logged = np.log2(values / depth * 1e6 + 1.0)
+    logged = logged[logged.std(axis=1) > 0]
+    samples = list(counts.columns)
+    if logged.shape[0] < 2 or len(samples) < 3:
+        return {}
+    centered = (logged - logged.mean(axis=1, keepdims=True)).T  # samples x genes
+    left, singular, _ = np.linalg.svd(centered, full_matrices=False)
+    scores = left * singular
+    share = singular**2 / float((singular**2).sum())
+    k = min(n_pcs, len(samples) - 1, len(share))
+
+    def explained(labels: pd.Series) -> tuple[float, list[float]]:
+        codes = labels.loc[samples].astype(str).to_numpy()
+        r2 = []
+        for index in range(k):
+            pc = scores[:, index]
+            total = float(((pc - pc.mean()) ** 2).sum())
+            between = sum(float((codes == level).sum()) * (pc[codes == level].mean() - pc.mean()) ** 2
+                          for level in np.unique(codes))
+            r2.append(between / total if total > 0 else 0.0)
+        return float(sum(share[i] * r2[i] for i in range(k))), r2
+
+    batch_share, batch_r2 = explained(batches)
+    result = {"pcs": k, "pcs_variance": round(float(share[:k].sum()), 4), "batch_share": round(batch_share, 4),
+              "batch_r2_pc1": round(batch_r2[0], 4)}
+    if groups is not None:
+        group_share, group_r2 = explained(groups)
+        result.update({"group_share": round(group_share, 4), "group_r2_pc1": round(group_r2[0], 4)})
+    return result
+
+
+def variance_line(before: dict, after: dict | None = None) -> str:
+    """The diagnostic as one line: batch's (and the groups') share of the variance, before and after ComBat-seq."""
+    if not before:
+        return ""
+
+    def part(numbers: dict, key: str) -> str:
+        return f"{numbers[key]:.0%}"
+
+    k = before["pcs"]
+    line = f"batch explains {part(before, 'batch_share')} of the variance"
+    if after:
+        line += f" before ComBat-seq and {part(after, 'batch_share')} after"
+    if "group_share" in before:
+        line += f"; the groups explain {part(before, 'group_share')}"
+        if after and "group_share" in after:
+            line += f" before and {part(after, 'group_share')} after"
+    return line + (f" (top {k} principal components of log2(CPM+1), which carry "
+                   f"{before['pcs_variance']:.0%} of all variance)")
 
 
 def non_integer_problem(counts: pd.DataFrame) -> str:
@@ -99,3 +207,22 @@ def run_combat_seq(counts: pd.DataFrame, batches: pd.Series, groups: pd.Series |
         adjusted.columns = counts.columns
         summary = next((line for line in result.stdout.splitlines() if line.startswith("ComBat-seq")), "")
         return adjusted, json.loads(record.read_text()), summary
+
+
+def correct_batches(inputs, checksum) -> tuple[dict, str]:
+    """Run ComBat-seq on the loaded inputs (replacing `inputs.expression` with the adjusted counts) and return the
+    record and the summary both normalization runners write: the batch and sample-sheet files, the columns read, and
+    the batches' share of the variance before and after (2026-12-10). Raises RuntimeError when ComBat-seq fails."""
+    before = inputs.batch_variance
+    inputs.expression, record, summary = run_combat_seq(inputs.expression, inputs.batches, inputs.groups)
+    after = batch_variance(inputs.expression, inputs.batches, inputs.groups) if before else {}
+    record.update({
+        "batch_file": str(inputs.batch_path), "batch_sha256": checksum(inputs.batch_path),
+        "batch_column": inputs.batch_column or None,
+        "groups_file": str(inputs.groups_path) if inputs.groups_path else None,
+        "group_column": inputs.group_column or None,
+        "variance_before": before or None, "variance_after": after or None,
+    })
+    if before and after:
+        summary += f"\nBatch diagnostic: {variance_line(before, after)}."
+    return record, summary

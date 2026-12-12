@@ -312,9 +312,10 @@ def lean_max_tokens(model: str) -> int:
     return 6000 if model.endswith(":free") or model.split(":")[0] in REASONING_MODELS else 1200
 
 
-VERIFIED_RULES = frozenset({"R2", "R3", "R5", "R7", "R8", "R9", "R10"})
+VERIFIED_RULES = frozenset({"R2", "R3", "R5", "R6b", "R7", "R8", "R9", "R10"})
 """Rules whose refusal reason the code writes from the contracts (2026-11-22: R8-R10 were missing, so their refusals
-reached the user with no reason). R6 is not here: its pick is the model's reading, so it names the user's words only."""
+reached the user with no reason). R6 is not here: its pick is the model's reading, so it names the user's words only.
+R6b is (2026-12-09): code found the two sides, and the reason is the capability sheet's near miss line."""
 
 
 def _declined(task: str, found, raw: dict, verified: bool, quote: str = "") -> list:
@@ -334,7 +335,7 @@ def _declined(task: str, found, raw: dict, verified: bool, quote: str = "") -> l
 
 def _decision(task: str, found, raw: dict, requirements, task_state):
     from ..contracts import TaskDecision
-    from ..contracts.core_decision import CoreDecision, FactQuestion
+    from ..contracts.core_decision import CoreDecision, DeclinedPart, FactQuestion
     from ..interpretation.task_answers import clarification_rounds
     from ..lean import _found, latest_words
 
@@ -350,7 +351,10 @@ def _decision(task: str, found, raw: dict, requirements, task_state):
         evidence["lean"]["notes"] = notes
         partial = getattr(found, "partial_quote", "")  # R20: DO + partial, the rest named as not done
         core = CoreDecision(kind="DO", workflows=found.steps, run_allowed=True, basis="lean", evidence=evidence,
-                            partial=bool(partial), declined=_declined(task, found, raw, False, partial) if partial else [])
+                            partial=bool(partial),
+                            declined=([DeclinedPart(quote=partial, line=found.partial_line)] if partial
+                                      and getattr(found, "partial_line", "")  # R6b: code's line with the reason
+                                      else _declined(task, found, raw, False, partial) if partial else []))
         return decision.model_copy(update={"core": core})
     asking = found.kind == "ASK"
     decision = TaskDecision(

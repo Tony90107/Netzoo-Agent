@@ -266,16 +266,15 @@ def test_r6_refusal_names_the_users_words_and_no_reason():
     from netzoo_agent_core.interpretation.core_views import core_view
     from netzoo_agent_core.lean import _menu
 
-    task = ("Our LIONESS-PANDA table covers 64 melanoma patients, 29 responders and 35 non-responders, with a Reactome "
-            "GMT. Test each pathway for a regulation difference between responders and non-responders.")
+    task = ("Expression for 40 leaf samples over 10 time points, with motif and PPI priors. Model how the regulation "
+            "evolves over time.")
     kind = next(key for key, text, _ in _menu("six")
-                if text == "Pathways differentially expressed or enriched between predefined groups.")
-    wanted = [{"quote": "Test each pathway for a regulation difference between responders and non-responders",
-               "role": "result", "kind": kind}]
-    result, context = run(task, form(steps=["PORCUPINE"], reply="PORCUPINE tests the groups."), wanted=wanted)
+                if text == "A model of how expression or regulation evolves over time.")
+    wanted = [{"quote": "Model how the regulation evolves over time", "role": "result", "kind": kind}]
+    result, context = run(task, form(steps=["PANDA"], reply="PANDA models time."), wanted=wanted)
     decision = TaskDecision.model_validate(result["decision"])
     assert decision.action == "no_tool" and decision.core.kind == "DECLINE"
-    assert not decision.core.evidence["lean"]["verified"] and decision.core.evidence["lean"]["rules"][-1][:2] == "R6"
+    assert not decision.core.evidence["lean"]["verified"] and decision.core.evidence["lean"]["rules"][-1][:3] == "R6:"
     assert len(context.lean_client.calls) == 2  # the form and the blind reading
     blind = next(call for call in context.lean_client.calls
                  if call["response_format"]["json_schema"]["name"] == "LeanWanted")
@@ -284,8 +283,42 @@ def test_r6_refusal_names_the_users_words_and_no_reason():
     assert recorded["form"]["wanted"] == wanted  # saved, so the rule can be replayed at no cost
     shown = core_view(None, {"decision": result["decision"], "messages": [HumanMessage(content=task)]}, reply)
     text = shown["messages"][0].content
-    assert '"Test each pathway for a regulation difference' in text and "couldn't match" in text
-    assert "PORCUPINE tests the groups" not in text
+    assert '"Model how the regulation evolves over time"' in text and "couldn't match" in text
+    assert "PANDA models time" not in text
+
+
+def test_r6b_group_comparison_refusal_states_the_sheets_reason():
+    """2026-12-09 (PORCUPINE expert via the user): two named sides for PORCUPINE are refused with the capability
+    sheet's reason, code-verified; with another result PORCUPINE gives, that part is planned and this one named."""
+    from netzoo_agent_core.interpretation.core_views import core_view
+    from netzoo_agent_core.interpretation.lean_view import not_done_note
+    from netzoo_agent_core.lean import _menu
+
+    task = ("Our LIONESS-PANDA table covers 64 melanoma patients, 29 responders and 35 non-responders, with a Reactome "
+            "GMT. Test each pathway for a regulation difference between responders and non-responders.")
+    near = next(key for key, text, _ in _menu("six")
+                if text == "Pathways differentially expressed or enriched between predefined groups.")
+    own = next(key for key, text, _ in _menu("six") if text.startswith("Pathways whose TF-to-gene regulation varies"))
+    quote = "Test each pathway for a regulation difference between responders and non-responders"
+    result, _ = run(task, form(steps=["PORCUPINE"], reply="PORCUPINE tests the groups."),
+                    wanted=[{"quote": quote, "role": "result", "kind": near}])
+    decision = TaskDecision.model_validate(result["decision"])
+    assert decision.core.kind == "DECLINE" and decision.core.evidence["lean"]["verified"]
+    assert decision.core.evidence["lean"]["rules"][-1].startswith("R6b")
+    text = core_view(None, {"decision": result["decision"], "messages": [HumanMessage(content=task)]},
+                     reply)["messages"][0].content
+    assert f'"{quote}" -- PORCUPINE finds variation in regulation across all samples without groups' in text
+    assert "couldn't match" not in text and "PORCUPINE tests the groups" not in text
+
+    both = task.replace("Test each pathway", "Find the pathways whose regulation varies across all patients, and test "
+                        "each pathway")
+    result, _ = run(both, form(steps=["PORCUPINE"]), wanted=[
+        {"quote": "Find the pathways whose regulation varies across all patients", "role": "result", "kind": own},
+        {"quote": "test each pathway for a regulation difference between responders and non-responders",
+         "role": "result", "kind": near}])
+    decision = TaskDecision.model_validate(result["decision"])
+    assert decision.core.kind == "DO" and decision.core.partial and decision.core.workflows == ["PORCUPINE"]
+    assert "-- PORCUPINE finds variation in regulation across all samples" in not_done_note(result)
 
 
 def test_a_named_tmm_is_planned_with_tmm():

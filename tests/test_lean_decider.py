@@ -585,6 +585,61 @@ def test_r6_does_not_stop_a_planned_steps_own_phrase():
     assert apply_rules(task, raw(steps=["SCORPION", "PORCUPINE"], wanted=wanted)).kind == "DO"
 
 
+def test_r6_two_sides_read_as_porcupines_own_result_is_its_group_near_miss():
+    """2026-12-09 (PORCUPINE expert via the user: it annotates heterogeneity across all samples, never compares groups;
+    live MCP probe a05db5e8 planned PORCUPINE for "differs between tumour and normal")."""
+    from netzoo_agent_core.lean import _menu
+
+    own = _key(next(text for _, text, _ in _menu("six")
+                    if text.startswith("Pathways whose TF-to-gene regulation varies in a coordinated way")))
+    near = _key("Pathways differentially expressed or enriched between predefined groups.")
+    task = ("I have LIONESS sample-specific networks for 30 tumour and 30 normal samples and want the pathways whose "
+            "regulation differs between tumour and normal.")
+    quote = "want the pathways whose regulation differs between tumour and normal"
+    refused = apply_rules(task, raw(steps=["PORCUPINE"], wanted=[{"quote": quote, "role": "result", "kind": own}]))
+    assert refused.kind == "DECLINE" and refused.rules[-1].startswith("R6b: two sides named for PORCUPINE")
+    assert refused.reply.startswith(f'"{quote}" -- PORCUPINE finds variation in regulation across all samples')
+    # the reader's other pick (the near miss itself) and a request naming PORCUPINE are refused the same way (R6b
+    # judges the two sides and the contract, not the name)
+    assert apply_rules(task, raw(steps=["PORCUPINE"], wanted=[{"quote": quote, "role": "result", "kind": near}])
+                       ).rules[-1].startswith("R6b")
+    named = "Run PORCUPINE on our LIONESS networks to compare pathway regulation in tumour vs normal."
+    words = "Run PORCUPINE on our LIONESS networks to compare pathway regulation in tumour vs normal"
+    for pick in (own, near, "none"):
+        decided = apply_rules(named, raw(steps=["PORCUPINE"], wanted=[{"quote": words, "role": "result", "kind": pick}]))
+        assert (decided.kind == "DECLINE") == (pick != "none"), pick  # "none" is no evidence either way
+    # the model's own refusal (live 4baf58f4): the named step's reason; with no step named, the words only
+    words = "to compare pathway regulation between responders and non-responders"
+    asked = f"Run PORCUPINE on our LIONESS networks of 40 responders and 40 non-responders, {words}."
+    model_refusal = raw(steps=[], decision="DECLINE", decline_quote=words, wanted=[])
+    refused = apply_rules(asked, model_refusal)
+    assert refused.kind == "DECLINE" and refused.rules[-1].startswith("R6b: the model's refusal")
+    assert refused.reply.startswith(f'"{words}" -- PORCUPINE finds variation')
+    unnamed = apply_rules(asked.replace("Run PORCUPINE on", "Use"), model_refusal)
+    assert unnamed.kind == "DECLINE" and not any(rule.startswith("R6b") for rule in unnamed.rules)
+    # comparing two things that are not groups of samples is no group comparison (A066: cutoffs vs the README's)
+    cutoffs = ("which cutoffs does PORCUPINE apply by default here, and how do those compare with the ones in the "
+               "package's own README example")
+    question = apply_rules(f"When PORCUPINE calls a pathway significant, {cutoffs}?",
+                           raw(steps=[], decision="DECLINE", decline_quote=cutoffs, wanted=[]))
+    assert not any(rule.startswith("R6b") for rule in question.rules)
+    adjacent = "compare pathway regulation heterogeneity between tumours and adjacent normal"
+    assert apply_rules(f"LIONESS networks for 50 samples and a GMT; {adjacent}.", raw(steps=["PORCUPINE"], wanted=[
+        {"quote": adjacent, "role": "result", "kind": own}])).rules[-1].startswith("R6b")
+    both = task.replace("and want", "and want the pathways whose regulation varies across all samples, and")
+    partial = apply_rules(both, raw(steps=["PORCUPINE"], wanted=[
+        {"quote": "the pathways whose regulation varies across all samples", "role": "result", "kind": own},
+        {"quote": "the pathways whose regulation differs between tumour and normal", "role": "result", "kind": own}]))
+    assert partial.kind == "DO" and partial.steps == ["PORCUPINE"] and partial.rules[-1].startswith("R6b: partial")
+    assert partial.partial_line.startswith('"the pathways whose regulation differs between tumour and normal" -- PORCUPINE')
+    # one unit against itself is heterogeneity, not two sides (X032), in either language
+    for words in ("Find the pathways whose regulation varies between patients and is coherent",
+                  "pathways that vary from patient to patient", "找出哪些 pathway 的調控在細胞與細胞之間差異最大"):
+        kept = apply_rules(f"LIONESS networks for 60 tumours and a GMT. {words}.",
+                           raw(steps=["PORCUPINE"], wanted=[{"quote": words, "role": "result", "kind": own}]))
+        assert kept.kind == "DO", words
+
+
 def test_r1_the_other_way_stated_doubt_is_asked_before_a_run():
     """2026-11-22 (L175): the user says they are not sure about something the run depends on, so nothing runs yet."""
     task = ("I downloaded an expression matrix of 32 rice panicle samples from GEO, but I'm not sure whether it holds raw "

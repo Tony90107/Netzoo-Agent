@@ -34,6 +34,10 @@ R6  (2026-11-20, user: the model must not see the correspondence, or it forces a
     0-1 scale", F005 "needs a regulatory network"), nor do words naming one of the six ("run PANDA" read as OTTER's
     look-alike result: F006, X027). Replayed on every saved reading: 19 stops on gold dont, 0 on do/ask (the first
     version: 22 and 6). The refusal names the user's words, never a reason: the pick is the model's reading.
+    2026-12-09 (PORCUPINE expert via the user): words naming two sides ("differs between tumour and normal") read as
+    a planned step's own result, or as its near miss about predefined groups, are that near miss;
+    one unit against itself ("between patients", "細胞與細胞之間") stays heterogeneity. R6b (`group_near_miss`)
+    decides them before R20 and states the sheet's reason, also when the request names PORCUPINE.
 R7  Retired 2026-11-30 (user: all five normalizations must be usable). It refused any method but SNAIL; now the
     method is the one the request names, else the one its stated needs fit (graph.lean_call), else SNAIL.
 R8  (2026-11-21; advisor 2026-11-11) every normalization here takes raw counts: a DO with NORMALIZE-EXPRESSION whose request calls the
@@ -279,6 +283,47 @@ def _group_difference_without_groups(key: str, quote: str, steps: list[str]) -> 
     return bool(near) and not _COMPARE.search(quote)
 
 
+# "between patients and ..." is heterogeneity across individuals, not two sides (PORCUPINE's own wording, L024).
+_BETWEEN_INDIVIDUALS = __import__("re").compile(
+    r"\b(?:between|among|amongst|across)\s+(?:the\s+|all\s+|our\s+|these\s+|individual\s+)*"
+    r"(?:patients|samples|individuals|subjects|donors|tumou?rs|people|persons|cases|cells)\b"
+    # ... unless a second side follows ("between tumours and adjacent normal"); "and is coherent" is no side
+    r"(?!\s+(?:and|vs\.?|versus)\s+(?!(?:is|are|was|were|has|have|how|which|what|that|then|also|find|see)\b))"
+    r"|\b(patient|sample|individual|subject|donor|tumou?r|person|case|cell)s?\s+(?:to|and)\s+\1s?\b"
+    # 細胞與細胞之間, 病人和病人之間, 樣本之間 (X032: one unit against itself is heterogeneity, never two sides)
+    r"|(細胞|樣本|病人|患者|個體|腫瘤|受試者|捐贈者)(?:與|和|跟|及|對)\2(?:之)?間"
+    r"|(?:各|每個|所有)?(?:細胞|樣本|病人|患者|個體|腫瘤|受試者|捐贈者)(?:之)?間", __import__("re").I)
+
+
+# Two sides of samples named: "between tumour and normal", "responders vs non-responders", "腫瘤和正常之間". Narrower than
+# _COMPARE: "how do those compare with the README's" compares two things, not two groups of samples (A066).
+_TWO_SIDES = __import__("re").compile(
+    r"\bbetween\b.{1,80}?\band\b|\bversus\b|\bvs\.?(?!\w)|兩組|兩群|(?:和|與|跟|及|對).{1,30}?之間",
+    __import__("re").I | __import__("re").S)
+
+
+def group_near_miss(key: str, quote: str, steps: list[str], *, named: bool = False):
+    """R6b (2026-12-09, PORCUPINE expert via the user: PORCUPINE annotates heterogeneity across all samples, it never
+    compares groups): a planned step's near miss about predefined groups (capability sheet, PORCUPINE: "Pathways
+    differentially expressed or enriched between predefined groups") when the request's words for a result name two
+    sides ("the pathways whose regulation differs between tumour and normal") and the reader picked either that near
+    miss or the step's own direct result (live MCP a05db5e8 planned PORCUPINE on the second pick). The mirror of
+    `_group_difference_without_groups`. Code reads the two sides (`_TWO_SIDES`) and the sheet gives the reason, so the
+    stop does not rest on the model, nor on whether the request names the method. `named`: the steps are the workflows
+    the request names (the model's own refusal keeps no steps), so the reader's pick is not needed. None otherwise."""
+    from ..capability_sheet import sheet_entries
+
+    if not _TWO_SIDES.search(_BETWEEN_INDIVIDUALS.sub(" ", quote)):
+        return None
+    picked = {k: text for k, text, _ in _menu(scope())}.get(key)
+    entries = list(sheet_entries().values())
+    planned = {e.workflow for e in entries if SYSTEM_NAME.get(e.workflow, e.workflow) in steps}
+    near = [e for e in entries if e.workflow in planned and e.kind == "near_miss" and "groups" in e.text.casefold()
+            and e.why_not]
+    own = {e.workflow for e in entries if e.text == picked and e.kind == "produces" and e.level == "direct"}
+    return next((e for e in near if named or e.text == picked or e.workflow in own), None)
+
+
 def _own_phrase(quote: str, steps: list[str]) -> str:
     """A planned step's own selection phrase (workflows/*.yaml output_capability.selection_phrases) that the quote says
     (2026-11-22, L024: "the pathways whose regulation varies across patients" is PORCUPINE's "pathways that vary across
@@ -379,6 +424,8 @@ class LeanDecision:
     """R6: the request's words for the result no workflow in scope gives (the refusal names them, never a reason)."""
     partial_quote: str = ""
     """R20: a DO for part of the request; these are the request's words for the part no workflow in scope gives."""
+    partial_line: str = ""
+    """R6b: the code-written not-done line for that part (its words and the capability sheet's reason)."""
 
     def as_dict(self) -> dict:
         return {"kind": self.kind, "workflows": self.steps, "question": self.question, "reply": self.reply,
@@ -411,7 +458,8 @@ def apply_rules(task: str, raw: dict, *, off: frozenset[str] | None = None, know
               if kind == "DO" and rule.startswith("R3: organism human, as you stated")]
     return LeanDecision(kind=kind, steps=steps if kind != "DECLINE" else [], question=state.question,
                         reply=state.reply, rules=state.rules, notes=notes, decline_quote=state.decline_quote,
-                        partial_quote=state.partial_quote if kind == "DO" else "")
+                        partial_quote=state.partial_quote if kind == "DO" else "",
+                        partial_line=state.partial_line if kind == "DO" else "")
 
 
 def plan_notes(task: str, steps: list[str], stated: list[dict], raw: dict) -> list[str]:
@@ -483,7 +531,9 @@ def plan_notes(task: str, steps: list[str], stated: list[dict], raw: dict) -> li
             else:
                 said = "SNAIL (default; RLE, TMM, quantile and FPKM are also available)"
             notes.append(f"Normalization: {said}"
-                         + ("; groups file none and median aggregation unless you give them (defaults)"
+                         # the groups file is the Inputs section's (live 2026-12-11: this first-turn note still
+                         # said "groups file none" after the user gave one)
+                         + ("; median aggregation of tied values (default)"
                             if (method or chosen.get("method") or "snail") == "snail" else ""))
             continue
         limits = conditions_for(name)

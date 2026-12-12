@@ -41,6 +41,8 @@ def test_batch_correction_is_read_from_plain_wording():
         "Normalize data/x.tsv with TMM without ComBat-seq.",
         "用 TMM 正規化 data/x.tsv，不要做批次校正",
         "Normalize data/batch2/x.tsv with TMM.",
+        "Normalize data/combat-demo/counts.tsv with TMM.",  # a folder name, not a request (2026-12-10)
+        "Normalize the counts in ./combat_runs/x.tsv with RLE.",
     ):
         assert not batch_requested(task), task
 
@@ -168,7 +170,7 @@ def test_the_lean_plan_asks_for_the_batch_file_and_says_what_it_holds(tmp_path):
     result, _ = run(task, form(steps=["NORMALIZE-EXPRESSION"]))
     decision = TaskDecision.model_validate(result["decision"])
     plan = build_workflow_plan(decision, task, requirements=result.get("request_requirements"))
-    assert plan.status == "needs_input"
+    assert plan.status == "needs_input"  # the batch file first; the condition once it is known (live L4, 2026-12-11)
     assert [item.field for item in plan.evidence if item.status == "missing"] == ["batch_file"]
     assert "two columns, sample and batch, no header" in plan.question
 
@@ -212,3 +214,311 @@ def test_a_non_integer_matrix_is_refused_for_combat_seq(tmp_path):
     assert len(inputs.errors) == 1 and "not integers" in inputs.errors[0] and "100%" in inputs.errors[0]
     plain = load_normalization_inputs(counts, str(tmp_path / "out.tsv"), method="tmm")
     assert plain.errors == []  # without ComBat-seq, expected counts stay accepted
+
+
+# 2026-12-10 (user: the system should judge when ComBat-seq is worth raising, not only the request's words; ask for the
+# condition before running without one; show what the batches explain).
+
+def _sheet_files(tmp_path, batches="AAAABBBB", groups="xyxyxyxy", shift=3.0, extra_columns=("age",)):
+    """Counts with a batch shift on half the genes, and a sample sheet: sample, run, condition, <extra columns>."""
+    rng = np.random.default_rng(1)
+    base = rng.gamma(2.0, 100.0, size=200)
+    counts = pd.DataFrame({s: rng.poisson(base * (shift if b == "B" else 1.0) ** (np.arange(200) % 2))
+                           for s, b in zip(SAMPLES, batches)}, index=[f"G{i}" for i in range(200)])
+    matrix = tmp_path / "counts.tsv"
+    counts.to_csv(matrix, sep="\t")
+    sheet = tmp_path / "samples.tsv"
+    header = ["sample", "run", "condition", *extra_columns]
+    rows = ["\t".join(header)] + ["\t".join([s, b, g, *("1" for _ in extra_columns)])
+                                  for s, b, g in zip(SAMPLES, batches, groups)]
+    sheet.write_text("\n".join(rows) + "\n")
+    return str(matrix), str(sheet)
+
+
+def test_samples_from_several_batches_are_read_from_a_description():
+    from netzoo_agent_core.normalization_request import batch_described
+
+    for task, quote in (
+        ("Normalize data/x.tsv with TMM; the samples were sequenced in two batches.", "sequenced in two batches"),
+        ("Normalize data/x.tsv, merged from GSE1234 and GSE5678, with TMM.", "merged from GSE1234"),
+        ("Normalize data/x.tsv with RLE; tumours from three hospitals.", "from three hospitals"),
+        ("Normalize data/x.tsv with RLE; samples come from three centers.", "from three centers"),
+        ("Normalize data/x.tsv with RLE; 2 sequencing runs.", "2 sequencing runs"),
+    ):
+        found = batch_described(task)
+        assert (found == quote) if quote else found is None, (task, found)
+    for task in (
+        "Normalize data/x.tsv with TMM.",
+        "Normalize data/x.tsv with TMM; all sequenced in one batch.",
+        "Correct batch effects, then normalize data/x.tsv with TMM; two sequencing batches.",  # asked: not offered
+        "Normalize data/x.tsv with TMM; two sequencing batches, but no batch correction.",
+        "Run PANDA with 2 runs of the motif step.",
+    ):
+        assert batch_described(task) is None, task
+
+
+def test_a_sample_sheet_gives_the_batch_and_condition_columns(tmp_path):
+    counts, sheet = _sheet_files(tmp_path)
+    out = str(tmp_path / "out.tsv")
+    inputs = load_normalization_inputs(counts, out, sheet, method="tmm", batch_file=sheet)
+    assert inputs.errors == [] and (inputs.batch_column, inputs.group_column) == ("run", "condition")
+    assert list(inputs.batches) == list("AAAABBBB") and list(inputs.groups) == list("xyxyxyxy")
+    assert any(note.startswith("before correction: batch explains ") for note in inputs.notes)
+    assert inputs.batch_variance["batch_share"] > 0.5 > inputs.batch_variance["group_share"]
+    named = load_normalization_inputs(counts, out, method="tmm", batch_file=sheet, batch_column="condition")
+    assert named.errors == [] and list(named.batches) == list("xyxyxyxy")
+    missing = load_normalization_inputs(counts, out, method="tmm", batch_file=sheet, batch_column="plate")
+    assert missing.errors == ["batchs from samples.tsv: the sample sheet has no column 'plate' "
+                              "(columns: run, condition, age)."]
+    _, two = _sheet_files(tmp_path, extra_columns=("plate",))
+    several = load_normalization_inputs(counts, out, method="tmm", batch_file=two)
+    assert len(several.errors) == 1 and "several batch columns (run, plate)" in several.errors[0]
+    assert "batch_column=<column>" in several.errors[0]
+
+
+def test_the_variance_diagnostic_sees_a_batch_shift(tmp_path):
+    from netzoo_agent_core.data.batch_correction import batch_variance, variance_line
+
+    counts, _ = _sheet_files(tmp_path)
+    frame = pd.read_csv(counts, sep="\t", index_col=0)
+    batches, groups = _series(list("AAAABBBB")), _series(list("xyxyxyxy"))
+    shifted = batch_variance(frame, batches, groups)
+    counts, _ = _sheet_files(tmp_path, shift=1.0)
+    flat = batch_variance(pd.read_csv(counts, sep="\t", index_col=0), batches, groups)
+    assert shifted["batch_share"] > 0.5 and flat["batch_share"] < shifted["batch_share"] / 3
+    assert shifted["pcs"] == 5 and shifted["batch_r2_pc1"] > 0.9
+    line = variance_line(shifted, flat)
+    assert line.startswith(f"batch explains {shifted['batch_share']:.0%} of the variance before ComBat-seq and ")
+    assert "top 5 principal components of log2(CPM+1)" in line
+
+
+def test_the_runners_record_the_variance_before_and_after(tmp_path, monkeypatch):
+    from netzoo_agent_core.data import batch_correction
+
+    counts, sheet = _sheet_files(tmp_path)
+    inputs = load_normalization_inputs(counts, str(tmp_path / "out.tsv"), sheet, method="tmm", batch_file=sheet)
+    flat, _ = _sheet_files(tmp_path / "flat" if (tmp_path / "flat").mkdir() is None else tmp_path, shift=1.0)
+    adjusted = pd.read_csv(flat, sep="\t", index_col=0)
+    monkeypatch.setattr(batch_correction, "run_combat_seq",
+                        lambda c, b, g: (adjusted, {"method": "combat_seq"}, "ComBat-seq batch correction: ..."))
+    record, summary = batch_correction.correct_batches(inputs, lambda path: "sha")
+    assert (record["batch_column"], record["group_column"]) == ("run", "condition")
+    assert record["variance_before"]["batch_share"] > record["variance_after"]["batch_share"]
+    assert "\nBatch diagnostic: batch explains " in summary and " before ComBat-seq and " in summary
+
+
+def test_a_sheet_named_in_a_batch_request_is_the_batch_file():
+    decision = normalization_decision(
+        "Correct batch effects, then normalize data/x.tsv with TMM; sample sheet data/samples.tsv.")
+    assert (decision.expression_file, decision.batch_file, decision.batch_correction) == (
+        "data/x.tsv", "data/samples.tsv", True)
+    typed = normalization_decision("Normalize data/x.tsv with TMM batch_file=data/s.tsv batch_column=plate "
+                                   "group_column=status batch_condition=none")
+    assert (typed.batch_column, typed.group_column, typed.batch_condition) == ("plate", "status", "none")
+    words = normalization_decision("Remove batch effects from data/x.tsv, batches in data/s.tsv, batch column run, "
+                                   "without a condition, then normalize with TMM.")
+    assert (words.batch_file, words.batch_column, words.batch_condition) == ("data/s.tsv", "run", "none")
+    plain = normalization_decision("Normalize data/x.tsv with TMM; sample sheet data/samples.tsv.")
+    assert (plain.expression_file, plain.batch_file, plain.batch_correction) == ("data/x.tsv", None, None)
+
+
+def test_a_batch_correction_with_no_condition_asks_which_to_keep(tmp_path):
+    from netzoo_agent_core.normalization_request import groups_choice_evidence
+
+    counts, sheet = _sheet_files(tmp_path)
+    [item] = groups_choice_evidence(_decision(batch_file=sheet))
+    assert (item.field, item.status, item.candidates) == ("groups_file", "missing", [sheet, "none"])
+    assert "candidate 1 is the batch sheet's column 'condition'" in item.reason
+    [plain] = groups_choice_evidence(_decision())  # a two-column batch file: a groups file or none
+    assert plain.candidates == ["none"]
+    assert groups_choice_evidence(_decision(groups_file="/data/g.tsv")) == []
+    assert groups_choice_evidence(_decision(batch_condition="none")) == []
+    assert groups_choice_evidence(_decision(batch_file=None, batch_correction=None)) == []
+    assert groups_choice_evidence(_decision(batch_file=None)) == []  # asked after the batch file
+
+
+def test_none_answers_the_condition_question():
+    from netzoo_agent_core.cli.clarification import input_choice
+
+    decision = _decision()
+    plan = WorkflowPlan(workflow="NORMALIZE-EXPRESSION", objective="o", status="needs_input",
+                        decision=decision.model_dump(), evidence=[
+                            InputEvidence(field="expression_file", status="provided", value="/data/counts.tsv",
+                                          reason="stated"),
+                            InputEvidence(field="batch_file", status="provided", value="/data/batches.tsv",
+                                          reason="stated"),
+                            InputEvidence(field="groups_file", status="missing", candidates=["none"], reason="r")])
+    chosen = input_choice(plan, {"groups_file": "none"})
+    assert chosen.decision["batch_condition"] == "none" and "groups_file" not in chosen.inputs
+    kept = input_choice(plan, {"groups_file": "/data/g.tsv"})
+    assert kept.inputs["groups_file"] == "/data/g.tsv" and "batch_condition" not in kept.decision
+
+
+def _ready(decision: TaskDecision, matrix: str, groups: str = "") -> WorkflowPlan:
+    evidence = [InputEvidence(field="expression_file", status="provided", value=matrix, reason="stated")]
+    if groups:
+        evidence.append(InputEvidence(field="groups_file", status="provided", value=groups, reason="stated"))
+    return WorkflowPlan(workflow="NORMALIZE-EXPRESSION", objective="o", status="ready", decision=decision.model_dump(),
+                        evidence=evidence)
+
+
+def test_correcting_batches_is_offered_from_a_description_or_a_sheet(tmp_path):
+    from netzoo_agent_core.normalization_request import BATCH_OFFER_LABEL, batch_offer
+
+    counts, sheet = _sheet_files(tmp_path)
+    plain = _decision(expression_file=counts, batch_file=None, batch_correction=None)
+    said = f"Normalize {counts} with TMM; the samples were sequenced in two batches."
+    label, description, request = batch_offer(_ready(plain, counts), said)
+    assert label == BATCH_OFFER_LABEL and description.startswith('You said "sequenced in two batches". ')
+    assert "asking for each sample's batch; nothing runs until you approve it." in description
+    read = normalization_decision(request)
+    assert (read.batch_correction, read.batch_file, read.normalization_method) == (True, None, "tmm")
+    sheet_task = f"Normalize {counts} with TMM; sample sheet {sheet}."
+    label, description, request = batch_offer(_ready(plain, counts), sheet_task)
+    assert "samples.tsv column 'run': A 4, B 4; batch explains " in description and len(description) <= 260
+    read = normalization_decision(request)
+    assert (read.batch_correction, read.batch_file, read.batch_column) == (True, sheet, "run")
+    assert batch_offer(_ready(plain, counts), f"Normalize {counts} with TMM.") is None
+    assert batch_offer(_ready(plain, counts), said + " No batch correction.") is None
+    asked = _decision(expression_file=counts, batch_file=sheet)
+    assert batch_offer(_ready(asked, counts), sheet_task) is None
+    _, confounded = _sheet_files(tmp_path, groups="xxxxyyyy")
+    assert batch_offer(_ready(plain, counts, confounded), f"Normalize {counts} with TMM; groups {confounded}.") is None
+
+
+def test_correcting_batches_before_a_workflow_on_raw_counts(tmp_path):
+    from netzoo_agent_core.normalization_request import batch_first_request
+
+    counts, _ = _sheet_files(tmp_path)
+    plan = WorkflowPlan(workflow="PANDA", objective="o", status="ready", raw_counts=None,
+                        decision=TaskDecision(action="run_panda", in_scope=True, should_execute=True, confidence=1.0,
+                                              reason="t", expression_file=counts).model_dump(),
+                        evidence=[InputEvidence(field="expression_file", status="provided", value=counts,
+                                                reason="stated")])
+    from netzoo_agent_core.normalization_request import with_raw_count_note
+
+    plan = with_raw_count_note(plan, "run_panda")
+    description, request = batch_first_request(plan, f"Run PANDA on {counts}; sequenced in two batches.")
+    assert request.startswith(f"Correct batch effects with ComBat-seq, then normalize the expression matrix "
+                              f"expression_file={counts} first, then run PANDA")
+    assert len(description) <= 260
+    assert batch_first_request(plan, f"Run PANDA on {counts}.") is None
+
+
+def test_the_executor_passes_the_sheet_columns(tmp_path, monkeypatch):
+    from netzoo_agent_core import execution_normalization as executor
+
+    seen = []
+    monkeypatch.setattr(executor, "_run_command", lambda command, *a, **k: seen.append(command) or "ok")
+    counts, sheet = _sheet_files(tmp_path)
+    executor.normalize_expression.func(counts, str(tmp_path / "out.tsv"), sheet, "median", "tmm", "", "", "", sheet,
+                                       "run", "condition")
+    [command] = seen
+    assert command[command.index("--batch-column") + 1] == "run"
+    assert command[command.index("--group-column") + 1] == "condition"
+
+
+def test_the_lean_plan_for_a_described_batch_is_offered_correction(tmp_path):
+    """A request that describes two sequencing batches is planned as asked (no ComBat-seq unasked), and the plan
+    card offers to correct them first."""
+    from netzoo_agent_core.normalization_request import batch_offer
+    from netzoo_agent_core.planning.builder import build_workflow_plan
+    from test_lean_graph import form, run
+
+    counts, _ = _sheet_files(tmp_path)
+    task = f"Normalize the raw counts in {counts} with TMM; the samples were sequenced in two batches."
+    result, _ = run(task, form(steps=["NORMALIZE-EXPRESSION"]))
+    decision = TaskDecision.model_validate(result["decision"])
+    plan = build_workflow_plan(decision, task, requirements=result.get("request_requirements"))
+    assert decision.batch_correction is None and plan.status != "needs_input"
+    assert batch_offer(plan, task)[2].startswith("Correct batch effects with ComBat-seq, then normalize")
+
+
+def test_the_lean_plan_reads_the_sheet_and_asks_for_the_condition(tmp_path):
+    from netzoo_agent_core.planning.builder import build_workflow_plan
+    from test_lean_graph import form, run
+
+    counts, sheet = _sheet_files(tmp_path)
+    task = f"Correct batch effects with ComBat-seq, then normalize the raw counts in {counts} with TMM; sample sheet {sheet}."
+    result, _ = run(task, form(steps=["NORMALIZE-EXPRESSION"]))
+    decision = TaskDecision.model_validate(result["decision"])
+    plan = build_workflow_plan(decision, task, requirements=result.get("request_requirements"))
+    assert decision.batch_file == sheet and plan.status == "needs_input"
+    [asked] = [item for item in plan.evidence if item.status == "missing"]
+    assert (asked.field, asked.candidates) == ("groups_file", [sheet, "none"])
+    assert "Which condition should it keep?" in plan.question
+
+
+def test_a_sheet_answered_as_the_batch_file_is_offered_for_the_condition(tmp_path):
+    """Live L4 (2026-12-11, particle-1): the condition was asked beside the batch file, so a sample sheet given as the
+    batch file was not offered for its condition column (candidate 1 was "none"). Now the condition is asked once
+    the batch file is known, with the sheet as candidate 1."""
+    from netzoo_agent_core.cli.clarification import input_choice
+    from netzoo_agent_core.planning.builder import build_workflow_plan
+    from test_lean_graph import form, run
+
+    counts, sheet = _sheet_files(tmp_path)
+    task = f"Remove batch effects from the raw counts in {counts}, then normalize them with SNAIL."
+    result, _ = run(task, form(steps=["NORMALIZE-EXPRESSION"]))
+    plan = build_workflow_plan(TaskDecision.model_validate(result["decision"]), task,
+                               requirements=result.get("request_requirements"))
+    assert [item.field for item in plan.evidence if item.status == "missing"] == ["batch_file"]
+    chosen = input_choice(plan, {"batch_file": sheet})
+    again = build_workflow_plan(TaskDecision.model_validate(chosen.decision), task,
+                                input_confirmation=chosen.model_dump())
+    [asked] = [item for item in again.evidence if item.status == "missing"]
+    assert (asked.field, asked.candidates) == ("groups_file", [sheet, "none"])
+
+
+def test_the_terminal_shows_the_highlighted_steps_description():
+    from netzoo_agent_core.cli.terminal_cards import render_options
+
+    card = {"next_steps": [
+        {"key": "execute", "label": "Execute this plan", "resolution": "execute"},
+        {"key": "batch-first", "label": "Correct batches first (ComBat-seq)", "resolution": "new_request",
+         "description": 'You said "sequenced in two runs". Plans ComBat-seq on the raw counts before TMM.'}]}
+    plain = render_options(card, color=False)
+    assert len(plain) == 1  # nothing highlighted: the labels only
+    lines = render_options(card, active=1, color=False)
+    assert any('Correct batches first (ComBat-seq): You said "sequenced in two runs".' in line for line in lines)
+    assert len(render_options(card, active=0, color=False)) == 1  # "Execute this plan" has no description
+
+
+def test_redo_with_log_keeps_the_sheet_columns_and_no_condition(tmp_path):
+    matrix = tmp_path / "counts-tmm.tsv"
+    matrix.write_text("gene\tS0\nG0\t1\n")
+    (tmp_path / "counts-tmm.tsv.normalization.json").write_text(
+        '{"method": "tmm", "expression_file": "/data/counts.tsv", "log_transform": null, "batch_correction": '
+        '{"batch_file": "/data/samples.tsv", "batch_column": "run", "group_column": null, "condition_kept": false}}')
+    plan = WorkflowPlan(workflow="PANDA", objective="o", status="ready",
+                        decision=TaskDecision(action="run_panda", in_scope=True, should_execute=True, confidence=1.0,
+                                              reason="t", expression_file=str(matrix)).model_dump(),
+                        evidence=[InputEvidence(field="expression_file", status="provided", value=str(matrix),
+                                                reason="stated")])
+    redo = redo_with_log_request(plan)
+    assert "batch_file=/data/samples.tsv batch_column=run batch_condition=none" in redo
+    read = normalization_decision(redo)
+    assert (read.batch_column, read.batch_condition) == ("run", "none")
+
+
+def test_the_completed_plan_shows_the_batch_diagnostic(tmp_path):
+    """Live L2 (2026-12-11): the run printed the diagnostic, but the completed reply did not show it."""
+    import json
+
+    from netzoo_agent_core.contracts import ToolExecutionResult
+    from netzoo_agent_core.evaluation.rendering import render_compact_execution_response
+
+    output = tmp_path / "counts-tmm.tsv"
+    output.write_text("gene\tS0\nG0\t1\n")
+    before = {"pcs": 5, "pcs_variance": 0.71, "batch_share": 0.382, "group_share": 0.163}
+    after = {"pcs": 5, "pcs_variance": 0.62, "batch_share": 0.0001, "group_share": 0.267}
+    (tmp_path / "counts-tmm.tsv.normalization.json").write_text(json.dumps(
+        {"batch_correction": {"variance_before": before, "variance_after": after}}))
+    plan = _plan(_decision(groups_file="/data/g.tsv"), groups=True)
+    plan = plan.model_copy(update={"evidence": [item if item.field != "output_file" else
+                                                item.model_copy(update={"value": str(output)})
+                                                for item in plan.evidence]})
+    done = ToolExecutionResult(action="normalize_expression", status="success", raw_output="ok", summary="ok")
+    text = render_compact_execution_response(plan, [done], None)
+    assert ("- Batch diagnostic: batch explains 38% of the variance before ComBat-seq and 0% after; the groups "
+            "explain 16% before and 27% after") in text

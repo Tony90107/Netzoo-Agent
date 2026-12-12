@@ -24,12 +24,14 @@ def normalize_expression(
     log_transform: str = "",
     log_choice: str = "",
     batch_file: str = "",
+    batch_column: str = "",
+    group_column: str = "",
 ) -> str:
     """Normalize a count-scale gene-by-sample matrix: SNAIL, RLE (DESeq2), TMM (edgeR), quantile or FPKM (edgeR);
     `log_transform` log1p or log2p1 then takes log(x+1) or log2(x+1) of the normalized values."""
     report, inputs_ok, inputs = normalization_input_report(
         expression_file, output_file, groups_file, snail_aggregation, normalization_method, gene_lengths_file,
-        log_transform, batch_file,
+        log_transform, batch_file, batch_column, group_column,
     )
     if not inputs_ok:
         label = METHOD_LABELS.get(normalization_method, "Normalization")
@@ -39,14 +41,20 @@ def normalize_expression(
         command = ["run-pysnail", "-e", str(inputs.expression_path), "-o", str(output_path), "-m", snail_aggregation]
         if inputs.groups_path is not None:
             command.extend(["-g", str(inputs.groups_path)])
+            if inputs.group_column:  # 2026-12-10: the sample sheet's condition column
+                command.extend(["--group-column", inputs.group_column])
     else:
         command = ["run-normalize-r", "-m", normalization_method, "-e", str(inputs.expression_path), "-o", str(output_path)]
         if inputs.lengths_path is not None:
             command.extend(["-l", str(inputs.lengths_path)])
         if inputs.batch_path is not None and inputs.groups_path is not None:  # ComBat-seq's condition
             command.extend(["-g", str(inputs.groups_path)])
+            if inputs.group_column:
+                command.extend(["--group-column", inputs.group_column])
     if inputs.batch_path is not None:  # 2026-12-06: ComBat-seq on the raw counts before the method
         command.extend(["-b", str(inputs.batch_path)])
+        if inputs.batch_column:
+            command.extend(["--batch-column", inputs.batch_column])
     if log_transform in LOG_TRANSFORMS:
         command.extend(["--log-transform", log_transform])
     result = _run_command(

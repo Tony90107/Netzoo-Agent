@@ -225,7 +225,7 @@ class NormalizationRegistryTests(unittest.TestCase):
             executor_arguments("normalize_expression", decision),
             {"expression_file": "counts.tsv", "output_file": "norm.tsv", "groups_file": "", "snail_aggregation": "median",
              "normalization_method": "snail", "gene_lengths_file": "", "log_transform": "",
-             "log_choice": "", "batch_file": ""},
+             "log_choice": "", "batch_file": "", "batch_column": "", "group_column": ""},
         )
 
     def test_unset_fields_do_not_change_decision_dumps(self):

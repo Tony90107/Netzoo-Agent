@@ -14,7 +14,9 @@ from workflow_registry import RUN_ACTIONS
 from ..contracts import ProjectPolicySnapshot, TaskDecision, ToolExecutionResult, WorkflowPlan
 from ..contracts.state import NextTurnPrompt
 from ..log_request import AUTO_LOG_WORKFLOWS
-from ..normalization_request import log_option_request, normalize_first_request, redo_with_log_request
+from ..normalization_request import (
+    batch_first_request, batch_offer, log_option_request, normalize_first_request, redo_with_log_request,
+)
 from ..outcomes import effective_results
 from .choices import (
     describe,
@@ -278,6 +280,11 @@ def build_reply_card(result: dict, prompt: NextTurnPrompt, policy, *, task: str)
                         "normalized matrix with the same other inputs; nothing runs until you approve it.",
             answer=request, resolution="new_request",
         ))
+    if prompt.kind == "dry_run" and (batch_first := batch_first_request(plan, task)) and len(batch_first[1]) <= 600:
+        # 2026-12-10: the request describes several batches; correcting them before normalizing is offered too.
+        steps.insert(1 if steps and steps[0].key == "execute" else 0, ReplyOption(
+            key="batch-first", label="Correct batches, then normalize", description=batch_first[0],
+            answer=batch_first[1], resolution="new_request"))
     if prompt.kind == "dry_run" and (request := redo_with_log_request(plan)) and len(request) <= 600:
         # 2026-12-06: the matrix was normalized here without the log step that this workflow's chain would take.
         steps.insert(1 if steps and steps[0].key == "execute" else 0, ReplyOption(
@@ -289,6 +296,10 @@ def build_reply_card(result: dict, prompt: NextTurnPrompt, policy, *, task: str)
         label, description, request = log_option  # 2026-12-06: the log step is one click, never set words
         steps.insert(1 if steps and steps[0].key == "execute" else 0, ReplyOption(
             key="log-step", label=label, description=description, answer=request, resolution="new_request"))
+    if prompt.kind == "dry_run" and (offer := batch_offer(plan, task)) and len(offer[2]) <= 600:
+        label, description, request = offer  # 2026-12-10: batches described or in the sample sheet, not asked for
+        steps.insert(1 if steps and steps[0].key == "execute" else 0, ReplyOption(
+            key="batch-first", label=label, description=description, answer=request, resolution="new_request"))
     if (card is not None and card.kind in {"workflow_guidance", "composition"} and not card.choices
             and prompt.kind == "completed" and prompt.allow_workflow_continuation
             and decision.capability_match_status == "exact"

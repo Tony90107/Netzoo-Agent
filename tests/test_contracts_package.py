@@ -229,7 +229,7 @@ SCHEMA_DIGESTS = {
     # n_components, perplexity and n_neighbors for reduce_dimensions; a chain step may be reduce_dimensions. All omitted
     # from dumps while unset, so every existing decision loads and dumps unchanged.
     # 2026-12-06 (ComBat-seq): optional code-owned batch_file and batch_correction, omitted from dumps while unset.
-    "TaskDecision": "d0644478ae9af639b21247a96b54ff1c029a2a44a43f4b1b8c0475ccb9933b4e",
+    "TaskDecision": "e144a9c91f38fed8687c03c3daa544b3cb4eb38570bbbbc8db9d44afbedc8bf5",
     # 2026-11-30: the action names gain reduce_dimensions (PCA, t-SNE, UMAP).
     "RouterDecision": "7172d96953fbe9b6f2343d9e93fa5d7a78c5e077f7f8eb74b56be5554c1e7973",
     "RequestedOutcome": "9be3f9457d9e5346db5ab185b4afe128039ca973e9e54dfb31b2748a5e7f567e",

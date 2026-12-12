@@ -17,6 +17,7 @@ import { ViewPayload } from "../../transport/protocol";
 import { ChoicePanel } from "./ChoicePanel";
 import { Markdown } from "./Markdown";
 import { isMac } from "../../app/platform";
+import { registerComposer, rememberSent, sentHistory } from "./composerBus";
 
 type Props = {
   view: ViewPayload;
@@ -44,18 +45,61 @@ function FreeText({
   inputRef?: RefObject<HTMLTextAreaElement>;
 }) {
   const [text, setText] = useState("");
+  /** Which sent message ↑ / ↓ is showing, or null while typing. */
+  const [browse, setBrowse] = useState<number | null>(null);
   const ownRef = useRef<HTMLTextAreaElement>(null);
   const ref = inputRef ?? ownRef;
+  const caret = useRef<number | null>(null);
 
   useEffect(() => {
     if (autoFocus) ref.current?.focus();
   }, [autoFocus]);
 
+  // Dropped paths and "Edit" on a sent message arrive here.
+  useEffect(() => registerComposer(({ text: inserted, replace }) => {
+    setBrowse(null);
+    const node = ref.current;
+    setText((current) => {
+      if (replace || !current) { caret.current = inserted.length; return inserted; }
+      const start = node?.selectionStart ?? current.length;
+      const end = node?.selectionEnd ?? current.length;
+      const before = current.slice(0, start);
+      const after = current.slice(end);
+      const lead = before && !/\s$/.test(before) ? " " : "";
+      const trail = after && !/^\s/.test(after) ? " " : "";
+      caret.current = (before + lead + inserted).length;
+      return before + lead + inserted + trail + after;
+    });
+    node?.focus();
+  }), []);
+
+  // Put the caret after inserted text once React has written it.
+  useEffect(() => {
+    if (caret.current === null || !ref.current) return;
+    ref.current.setSelectionRange(caret.current, caret.current);
+    caret.current = null;
+  }, [text]);
+
   const submit = () => {
     const trimmed = text.trim();
     if (!trimmed) return;
     setText("");
+    setBrowse(null);
+    rememberSent(trimmed);
     onSubmit(trimmed);
+  };
+
+  /** ↑ in an empty box (or at the start of a recalled one) brings back earlier messages; ↓ goes forward. */
+  const recall = (direction: -1 | 1): boolean => {
+    const list = sentHistory();
+    if (list.length === 0 || (browse === null && (text !== "" || direction === 1))) return false;
+    const next = browse === null ? list.length - 1 : browse + direction;
+    if (next < 0) return true;
+    if (next >= list.length) { setBrowse(null); setText(""); return true; }
+    setBrowse(next);
+    caret.current = direction === -1 ? 0 : list[next].length;
+    setText(list[next]);
+    return true;
   };
 
   return (
@@ -67,8 +111,15 @@ function FreeText({
         value={text}
         placeholder={placeholder}
         aria-label={label || placeholder}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => { setText(event.target.value); setBrowse(null); }}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) {
+            // Fall through to Enter handling below.
+          } else if (event.key === "ArrowUp" && !text.slice(0, event.currentTarget.selectionStart).includes("\n")) {
+            if (recall(-1)) { event.preventDefault(); return; }
+          } else if (event.key === "ArrowDown" && browse !== null && !text.slice(event.currentTarget.selectionEnd).includes("\n")) {
+            if (recall(1)) { event.preventDefault(); return; }
+          }
           // Enter sends; Shift-Enter is a newline, matching the terminal's
           // single-submission behaviour for a pasted multi-line task.
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {

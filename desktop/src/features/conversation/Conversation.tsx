@@ -1,7 +1,7 @@
 /**
  * The conversation thread plus whatever the agent is currently asking for.
  */
-import { Fragment, ReactNode, useEffect, useRef } from "react";
+import { Fragment, ReactNode, useEffect, useRef, useState } from "react";
 
 import { DaemonConfig } from "../../transport/daemon";
 import { isImagePath } from "../../transport/files";
@@ -16,8 +16,10 @@ import { InputArea } from "./InputArea";
 import { ModeSwitch } from "./ModeSwitch";
 import { ReplyCardView } from "./ReplyCardView";
 import { seconds, TurnActivity, useElapsed } from "./TurnActivity";
+import { insertIntoComposer } from "./composerBus";
+import { FindBar } from "./FindBar";
 
-function Bubble({ entry }: { entry: Entry }) {
+function BubbleBody({ entry }: { entry: Entry }) {
   if (entry.kind === "error") {
     return (
       <div className="bubble bubble--error">
@@ -35,6 +37,45 @@ function Bubble({ entry }: { entry: Entry }) {
             ? <ReplyCardView card={entry.card} text={entry.text} />
             : <Markdown>{entry.text}</Markdown>}
       </div>
+    </div>
+  );
+}
+
+/** Copy on every message; Edit on a message the person typed, which puts it back in the box to change and send again. */
+export function MessageActions({ text, editable, canEdit }: { text: string; editable: boolean; canEdit: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }).catch(() => undefined);
+  };
+  return (
+    <div className="msg__actions">
+      <button type="button" className="msg__action" onClick={copy} aria-label="Copy message">{copied ? "Copied" : "Copy"}</button>
+      {editable ? (
+        <button
+          type="button"
+          className="msg__action"
+          disabled={!canEdit}
+          title={canEdit
+            ? "Put this message back in the box to change it and send it again. The earlier reply stays in the session."
+            : "Available when the agent is waiting for your message."}
+          onClick={() => insertIntoComposer({ text, replace: true })}
+        >
+          Edit
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function Bubble({ entry, canEdit }: { entry: Entry; canEdit: boolean }) {
+  const own = entry.kind === "user";
+  return (
+    <div className={`msg msg--${own ? "user" : "other"}`}>
+      <BubbleBody entry={entry} />
+      <MessageActions text={entry.text} editable={own && (entry.action ?? "message") === "message"} canEdit={canEdit} />
     </div>
   );
 }
@@ -62,6 +103,9 @@ type Props = {
   onOpenOutputs?: (paths: string[]) => void;
   /** A row under the input box (the model picker), as in Claude Code's composer. */
   composerFooter?: ReactNode;
+  /** The find-in-conversation bar (⌘F / Ctrl+F). */
+  findOpen?: boolean;
+  onCloseFind?: () => void;
 };
 
 export function Conversation({
@@ -74,8 +118,11 @@ export function Conversation({
   onOpenOutputs,
   composerFooter,
   config,
+  findOpen = false,
+  onCloseFind,
 }: Props) {
   const tail = useRef<HTMLDivElement>(null);
+  const thread = useRef<HTMLDivElement>(null);
   const composerSlot = useRef<HTMLDivElement>(null);
   const followTail = useRef(true);
   const [choicesHeight, setChoicesHeight] = usePaneSize("choices-height", 320, 190, 1000);
@@ -92,9 +139,13 @@ export function Conversation({
     if (followTail.current) tail.current?.scrollIntoView({ behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "end" });
   }, [session.entries.length, session.trace.length, session.busy, session.view]);
 
+  // Edit needs a free-text box to land in: the main prompt, not a running turn or an approval.
+  const canEdit = !session.busy && !session.stopped && (session.view?.prompt_kind ?? "main") === "main";
+
   return (
     <section className="pane pane--wide">
-      <div className="thread" onScroll={(event) => {
+      {findOpen ? <FindBar root={thread} onClose={onCloseFind ?? (() => undefined)} /> : null}
+      <div className="thread" ref={thread} data-findable onScroll={(event) => {
         const node = event.currentTarget;
         followTail.current = node.scrollHeight - node.scrollTop - node.clientHeight < 100;
       }}>
@@ -106,7 +157,7 @@ export function Conversation({
           </div>
         ) : null}
         {items.map((item) => item.kind === "entry"
-          ? <Bubble key={`entry-${item.entry.id}`} entry={item.entry} />
+          ? <Bubble key={`entry-${item.entry.id}`} entry={item.entry} canEdit={canEdit} />
           : <Fragment key={`run-${item.run.id}`}>
             <TurnActivity run={item.run} busy={session.busy && item.run.id === runs.at(-1)?.id} incomplete={session.missedEvents} />
             {config ? <FigureStrip config={config} paths={runImages(session.trace, item.run.id)} onOpen={(path) => onOpenOutputs?.([path])} /> : null}

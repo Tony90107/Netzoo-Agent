@@ -11,19 +11,22 @@ dependencies:
   # Its runtime dependencies are explicit here so a second shadowed netZooPy
   # package is not installed into site-packages.
   - click
-  - h5py
+  - h5py=3.13.0
   # netZooPy imports the Python bindings, not only the igraph C library.
   - python-igraph
   - joblib
   - matplotlib
   - networkx
   - numpy<2.0
-  - pandas
+  # pandas, pytables and h5py are pinned to the last good image's versions (2026-12-11): a rebuild
+  # without Docker's cache solved pandas 2.2.3 with pytables 3.7.0, below what pandas needs, and
+  # BONOBO's HDF output failed ("Pandas requires version '3.8.0' or newer of 'tables'").
+  - pandas=2.3.3
   # GIRAFFE imports patsy directly for optional covariate adjustment.
   - patsy
   - scipy
   - statsmodels
-  - pytables
+  - pytables=3.10.1
   - pytorch
   - setuptools<81
   - pip
