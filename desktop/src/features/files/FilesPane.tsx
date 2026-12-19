@@ -28,6 +28,8 @@ import { OutputsBySession } from "./OutputsBySession";
 import { OutputTagEditor } from "./OutputTags";
 import { ReportDialog } from "./ReportDialog";
 import { ReportView } from "./ReportView";
+import { ThresholdView } from "./ThresholdView";
+import { detect } from "./thresholds";
 
 import { useTimeZone } from "../timeline/timeZone";
 import { fullTime } from "../timeline/time";
@@ -59,13 +61,13 @@ function isMarkdown(path: string): boolean {
   return /\.md$/i.test(path);
 }
 
-function PreviewBody({ config, preview, readable, onOpenFile }: { config: DaemonConfig; preview: Preview; readable: boolean; onOpenFile?: (path: string) => void }) {
+function PreviewBody({ config, preview, readable, thresholds, onOpenFile }: { config: DaemonConfig; preview: Preview; readable: boolean; thresholds: boolean; onOpenFile?: (path: string) => void }) {
   if (preview.kind === "binary" && isImagePath(preview.path)) {
     return <div className="fv__image"><OutputImage config={config} path={preview.path} /></div>;
   }
   switch (preview.kind) {
     case "table":
-      return <TablePreview preview={preview} />;
+      return thresholds ? <ThresholdView config={config} preview={preview} /> : <TablePreview preview={preview} />;
     case "text":
       return readable && isMarkdown(preview.path)
         ? <ReportView text={preview.text} onOpenFile={onOpenFile} />
@@ -138,6 +140,8 @@ export function FilesPane({ config, initialPath, onOpenSession, refreshToken }: 
   // A Markdown output (a run report) opens readable, in a window of its own.
   const [reportPath, setReportPath] = useState<string | null>(null);
   const [readable, setReadable] = useState(true);
+  // A pathway or term table with p-values can also be read against thresholds.
+  const [thresholds, setThresholds] = useState(false);
   const [listing, setListing] = useState<Listing | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -189,6 +193,9 @@ export function FilesPane({ config, initialPath, onOpenSession, refreshToken }: 
     }
   };
 
+  // Another file starts on its table again.
+  useEffect(() => setThresholds(false), [preview?.path]);
+  const hasThresholds = preview?.kind === "table" && detect(preview.columns) !== null;
   const openFile = (path: string) => (isMarkdown(path) ? setReportPath(path) : void open(path));
 
   // `listing.path` is project-relative and always starts at `outputs`; the
@@ -250,7 +257,7 @@ export function FilesPane({ config, initialPath, onOpenSession, refreshToken }: 
       ) : null}
 
       {/* Paging only when there is more than one page to move between. */}
-      {preview && (preview.kind === "table" || preview.kind === "text") && (previewPage > 0 || preview.next_offset != null) ? (
+      {preview && !(hasThresholds && thresholds) && (preview.kind === "table" || preview.kind === "text") && (previewPage > 0 || preview.next_offset != null) ? (
         <div className="fv__paging">
           <button className="btn btn--quiet btn--small" type="button" disabled={busy || previewPage === 0}
             onClick={() => void open(preview.path, previewOffsets[previewPage - 1], preview.version, previewPage - 1)}>Previous page</button>
@@ -278,6 +285,13 @@ export function FilesPane({ config, initialPath, onOpenSession, refreshToken }: 
                   <button type="button" aria-pressed={!readable} onClick={() => setReadable(false)}>Markdown source</button>
                 </div>
               ) : null}
+              {hasThresholds ? (
+                <div className="fv__modes" role="group" aria-label="Show the table as">
+                  <button type="button" aria-pressed={!thresholds} onClick={() => setThresholds(false)}>Table</button>
+                  <button type="button" aria-pressed={thresholds} onClick={() => setThresholds(true)}
+                    title="Which pathways or terms pass a significance threshold, and how many pass at any other">Thresholds</button>
+                </div>
+              ) : null}
             </div>
             <div className="fv__meta">
               {formatBytes(preview.size_bytes)}
@@ -286,7 +300,7 @@ export function FilesPane({ config, initialPath, onOpenSession, refreshToken }: 
             <div className="fv__path" title={preview.host_path}>{preview.host_path}</div>
             <Provenance config={config} path={preview.path} onOpenSession={onOpenSession} />
             {preview.path.startsWith("outputs/") ? <OutputTagEditor key={preview.path} config={config} path={preview.path} /> : null}
-            <PreviewBody config={config} preview={preview} readable={readable} onOpenFile={(path) => void open(path)} />
+            <PreviewBody config={config} preview={preview} readable={readable} thresholds={hasThresholds && thresholds} onOpenFile={(path) => void open(path)} />
           </div>
         ) : mode === "sessions" ? (
           <OutputsBySession
